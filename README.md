@@ -1,4 +1,4 @@
-# Insta DM Automation
+# DM Automation for Instagram
 
 Your own Instagram DM app: someone comments a word on your reel, and your app sends them the link. Claude sets it up for you.
 
