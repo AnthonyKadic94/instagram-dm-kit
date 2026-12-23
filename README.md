@@ -7,6 +7,12 @@ Your own Instagram DM app: someone comments a word on your reel, and your app se
 1. Unzip the download and put the folder in **Documents**.
 2. Open **START-HERE.pdf** and follow the steps.
 
-These links always give you the newest version. Made by [AgenticImpala.com](https://www.agenticimpala.com).
+These links always give you the newest version.
 
-Not made or approved by Meta, Instagram, Vercel, Supabase or Anthropic.
+## How it connects to Instagram
+
+- It uses **Meta's official Instagram API**, through your own Meta app and your own account.
+- It never asks for your Instagram password.
+- It is built around Meta's messaging rules: one private message per comment, and more only after the person replies or taps a button, within 24 hours.
+
+An independent project by [AgenticImpala.com](https://www.agenticimpala.com).
