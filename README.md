@@ -15,4 +15,8 @@ These links always give you the newest version.
 - It never asks for your Instagram password.
 - It is built around Meta's messaging rules: one private message per comment, and more only after the person replies or taps a button, within 24 hours.
 
+## What you may do with it
+
+Use it for yourself and your own business, and change it as you like. You may not sell it, share it or pass it on. See the [license](LICENSE.md).
+
 An independent project by [AgenticImpala.com](https://www.agenticimpala.com).
