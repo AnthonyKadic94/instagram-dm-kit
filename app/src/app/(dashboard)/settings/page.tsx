@@ -2,7 +2,7 @@ import { db } from "@/lib/supabase/admin";
 import { emailEnabled } from "@/lib/email";
 import { getMe, type IgAccount } from "@/lib/instagram";
 import { requireOwner } from "@/lib/auth";
-import { getHide, getTheme, THEME_COLOR } from "@/lib/theme";
+import { getHide, getMenu, getTheme, THEME_COLOR } from "@/lib/theme";
 import { waitHours } from "@/lib/wait";
 import { canConnect } from "@/lib/connect";
 import { logout, saveSettings, subscribeWebhooks } from "../actions";
@@ -15,6 +15,7 @@ import { updateStatus } from "@/lib/update";
 import { TwoStep } from "@/components/two-step";
 import { twoStepOn } from "@/lib/two-step";
 import { ThemeSwitch } from "@/components/theme-switch";
+import { MenuChoice } from "@/components/menu-choice";
 import { DrawnCheck } from "@/components/saved";
 import { SubmitButton } from "@/components/submit-button";
 
@@ -23,7 +24,7 @@ export const dynamic = "force-dynamic";
 export default async function Settings(props: PageProps<"/settings">) {
   const sp = await props.searchParams;
   // Everything loads at the same time; the Instagram account comes from a short cache.
-  const [{ email }, { data: s }, igResult, { count: queue }, theme, hide, wait, update, twoStep] = await Promise.all([
+  const [{ email }, { data: s }, igResult, { count: queue }, theme, hide, menu, wait, update, twoStep] = await Promise.all([
     requireOwner(),
     db().from("settings").select("*").eq("id", 1).single(),
     getMe().then(
@@ -33,6 +34,7 @@ export default async function Settings(props: PageProps<"/settings">) {
     db().from("webhook_events").select("id", { count: "exact", head: true }).is("processed_at", null),
     getTheme(),
     getHide(),
+    getMenu(),
     waitHours(db()),
     updateStatus().catch(() => null),
     twoStepOn(),
@@ -59,6 +61,7 @@ export default async function Settings(props: PageProps<"/settings">) {
       <section className="card space-y-4 p-5">
         <h2 className="card-title">Appearance</h2>
         <ThemeSwitch theme={theme} colors={THEME_COLOR} />
+        <MenuChoice place={menu} />
       </section>
 
       <section className="card space-y-4 p-5">

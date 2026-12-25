@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { getHide, getTheme, THEME_COLOR } from "@/lib/theme";
+import { getHide, getMenu, getTheme, THEME_COLOR } from "@/lib/theme";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -21,7 +21,7 @@ export async function generateViewport(): Promise<Viewport> {
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" data-theme={await getTheme()} data-hide={(await getHide()) ? "" : undefined} className="h-full antialiased">
+    <html lang="en" data-theme={await getTheme()} data-menu={await getMenu()} data-hide={(await getHide()) ? "" : undefined} className="h-full antialiased">
       <body className="min-h-full font-sans">{children}</body>
     </html>
   );

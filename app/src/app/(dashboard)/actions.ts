@@ -18,12 +18,18 @@ import { fileUrl, libraryItem } from "@/lib/library";
 import { attachmentType, textProblem } from "@/lib/library-items";
 import * as ig from "@/lib/instagram";
 import { forgetPerson } from "@/lib/forget";
-import { HIDE_COOKIE } from "@/lib/theme";
+import { HIDE_COOKIE, MENU_COOKIE, type MenuPlace } from "@/lib/theme";
 
 /** Settings > Hide sensitive data. */
 export async function setHide(on: boolean) {
   await requireOwner();
   (await cookies()).set(HIDE_COOKIE, on ? "1" : "0", { path: "/", maxAge: 60 * 60 * 24 * 365, sameSite: "lax", secure: process.env.NODE_ENV === "production" });
+}
+
+/** Settings > Appearance > Menu. */
+export async function setMenu(place: MenuPlace) {
+  await requireOwner();
+  (await cookies()).set(MENU_COOKIE, place === "side" ? "side" : "bottom", { path: "/", maxAge: 60 * 60 * 24 * 365, sameSite: "lax", secure: process.env.NODE_ENV === "production" });
 }
 
 export async function logout() {

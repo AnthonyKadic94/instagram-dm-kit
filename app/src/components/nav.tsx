@@ -33,6 +33,14 @@ function swipe(from: string, to: string) {
   return a === b ? undefined : [b > a ? "swipe-left" : "swipe-right"];
 }
 
+/** Opens a page of the menu; it slides in. */
+function slideTo(router: ReturnType<typeof useRouter>, from: string, href: string) {
+  const root = document.documentElement;
+  root.dataset.swipe = ""; // cards don't glide in on top of the slide (cards-in.tsx)
+  setTimeout(() => delete root.dataset.swipe, 800);
+  router.push(href, { transitionTypes: swipe(from, href) });
+}
+
 /** Small spinner that appears inside a link while its page is on the way. */
 function Pending({ className = "" }: { className?: string }) {
   const { pending } = useLinkStatus();
@@ -103,16 +111,22 @@ function DockPill({ at }: { at: number }) {
     const box = pill?.parentElement;
     if (!pill || !box) return;
     const place = (move: boolean) => {
+      const down = getComputedStyle(box).flexDirection === "column"; // the menu on the left
       const items = box.querySelectorAll<HTMLElement>("[data-dock]");
       const item = items[at];
       box.toggleAttribute("data-liquid-ready", !!item);
       pill.style.opacity = item ? "1" : "0";
       if (!item) return;
+      pill.style.transition = move ? `translate ${GLIDE}ms ${EASE}, width ${GLIDE}ms ${EASE}, opacity 150ms` : "none";
+      if (down) {
+        pill.style.translate = `${item.offsetLeft}px ${item.offsetTop - pill.offsetTop}px`;
+        pill.style.width = `${item.offsetWidth}px`;
+        return;
+      }
       const style = getComputedStyle(item);
       const closed = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + 22; // 22 = the icon
       const gap = parseFloat(getComputedStyle(box).columnGap) || 0;
       const name = item.querySelector<HTMLElement>("[data-name]")?.offsetWidth ?? 0; // 0 on narrow phones: no names there
-      pill.style.transition = move ? `translate ${GLIDE}ms ${EASE}, width ${GLIDE}ms ${EASE}, opacity 150ms` : "none";
       pill.style.translate = `${items[0].offsetLeft + at * (closed + gap)}px 0`;
       pill.style.width = `${closed + name}px`;
     };
@@ -122,8 +136,12 @@ function DockPill({ at }: { at: number }) {
     was.current = at;
     const again = () => place(false);
     addEventListener("resize", again);
+    addEventListener("menu-moved", again); // Settings > Appearance > Menu
     document.fonts?.ready.then(again);
-    return () => removeEventListener("resize", again);
+    return () => {
+      removeEventListener("resize", again);
+      removeEventListener("menu-moved", again);
+    };
   }, [at]);
 
   return <span ref={ref} aria-hidden className="pointer-events-none absolute left-0 top-1.5 h-12 rounded-full bg-dock-on opacity-0" />;
@@ -133,6 +151,7 @@ function DockPill({ at }: { at: number }) {
  * Floating ink dock (all screen sizes). The white pill flows to the tapped item immediately,
  * before the page has arrived, so every tap gets instant feedback. The page blurs and fades out behind it
  * (.dock-fade in globals.css); that layer is under the save bar of the editor.
+ * With Settings > Appearance > Menu on "side" it stands on the left (icons only on a tablet), and phones get the MenuButton.
  */
 export function Dock() {
   useLoadAhead();
@@ -150,19 +169,14 @@ export function Dock() {
     clearTimeout(wait.current);
     if (href === path || calm()) return;
     e.preventDefault();
-    wait.current = setTimeout(() => {
-      const root = document.documentElement;
-      root.dataset.swipe = ""; // cards don't glide in on top of the slide (cards-in.tsx)
-      setTimeout(() => delete root.dataset.swipe, 800);
-      router.push(href, { transitionTypes: swipe(path, href) });
-    }, LEAD);
+    wait.current = setTimeout(() => slideTo(router, path, href), LEAD);
   };
 
   return (
     <>
     <div aria-hidden style={{ viewTransitionName: "dock-fade" }} className="dock-fade"><i /><i /><i /><b /></div>
-    <nav style={{ viewTransitionName: "dock" }} className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-[calc(env(safe-area-inset-bottom)+12px)] md:pb-5">
-      <div className="pointer-events-auto relative flex items-center gap-0.5 rounded-full bg-dock p-1.5 shadow-[0_12px_40px_rgba(0,0,0,0.25)]">
+    <nav style={{ viewTransitionName: "dock" }} className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-[calc(env(safe-area-inset-bottom)+12px)] md:pb-5 side:max-md:hidden side:md:inset-y-0 side:md:right-auto side:md:left-4 side:md:items-center side:md:p-0">
+      <div className="pointer-events-auto relative flex items-center gap-0.5 rounded-full bg-dock p-1.5 shadow-[0_12px_40px_rgba(0,0,0,0.25)] side:md:flex-col side:md:items-stretch side:md:gap-1 side:md:rounded-[30px] side:lg:w-[180px]">
         <DockPill at={TABS.findIndex((t) => t.href === active)} />
         {TABS.map((t) => {
           const on = active === t.href;
@@ -184,7 +198,7 @@ export function Dock() {
                 {icon(t.d)}
                 <Pending className="absolute -right-1.5 -top-1.5 !h-3 !w-3 !border-[1.5px]" />
               </span>
-              <span aria-hidden className={`relative hidden transition-[grid-template-columns,opacity] duration-[380ms] ease-[cubic-bezier(0.5,0,0.2,1)] motion-reduce:transition-none min-[400px]:grid ${on ? "grid-cols-[1fr] opacity-100" : "grid-cols-[0fr] opacity-0"}`}>
+              <span aria-hidden className={`relative hidden transition-[grid-template-columns,opacity] duration-[380ms] ease-[cubic-bezier(0.5,0,0.2,1)] motion-reduce:transition-none min-[400px]:grid side:md:max-lg:!hidden side:lg:!grid-cols-[1fr] side:lg:!opacity-100 ${on ? "grid-cols-[1fr] opacity-100" : "grid-cols-[0fr] opacity-0"}`}>
                 <span className="min-w-0 overflow-hidden">
                   <span data-name className="inline-block whitespace-nowrap pl-2 pr-1 text-[15px] font-medium">{t.label}</span>
                 </span>
@@ -195,6 +209,102 @@ export function Dock() {
       </div>
     </nav>
     </>
+  );
+}
+
+const SETTINGS = "M4 7h9M17 7h3M4 17h3M11 17h9M15 9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M9 19.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5";
+const DRAWER_OUT = 240; // same as .drawer-panel in globals.css
+
+/**
+ * Phones, with Settings > Appearance > Menu on "side": a button that stays at the top right. The menu comes in from the
+ * right; it is a <dialog>, so the keyboard stays inside it and Escape closes it. Settings is in it too, instead of the gear.
+ */
+export function MenuButton() {
+  const path = usePathname();
+  const router = useRouter();
+  const box = useRef<HTMLDialogElement>(null);
+  const wait = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [open, setOpen] = useState(false);
+
+  const show = () => {
+    const d = box.current;
+    if (!d) return;
+    clearTimeout(wait.current);
+    if (!d.open) d.showModal();
+    void d.offsetWidth; // starts outside the screen, so it can slide in
+    d.toggleAttribute("data-shown", true);
+    setOpen(true);
+  };
+  /** Slides out first; `then` runs when it is gone. */
+  const hide = (then?: () => void) => {
+    const d = box.current;
+    clearTimeout(wait.current);
+    d?.removeAttribute("data-shown");
+    setOpen(false);
+    wait.current = setTimeout(() => {
+      d?.close();
+      then?.();
+    }, calm() ? 0 : DRAWER_OUT);
+  };
+  useEffect(() => {
+    // Something else needs the screen (unsaved-guard.tsx)
+    const close = () => { if (box.current?.open) hide(); };
+    addEventListener("close-menu", close);
+    return () => removeEventListener("close-menu", close);
+  }, []);
+  useEffect(() => {
+    // Another page while it was open (the back button of the phone): close it.
+    const d = box.current;
+    return () => {
+      clearTimeout(wait.current);
+      d?.removeAttribute("data-shown");
+      d?.close();
+      setOpen(false);
+    };
+  }, [path]);
+
+  return (
+    <div className="hidden h-10 w-10 shrink-0 side:max-md:block">
+      <button
+        type="button"
+        aria-label="Menu"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={show}
+        style={{ viewTransitionName: "menu-button" }}
+        className="fixed right-5 top-[calc(env(safe-area-inset-top)+20px)] z-30 grid h-10 w-10 place-items-center rounded-full bg-dock text-dock-ink shadow-[0_6px_20px_rgba(0,0,0,0.18)] transition-[scale] active:scale-90"
+      >
+        {icon("M4 7.5h16M4 12h16M4 16.5h16", 20)}
+      </button>
+      <dialog ref={box} aria-label="Menu" className="drawer" onCancel={(e) => { e.preventDefault(); hide(); }}>
+        <div className="drawer-scrim" onClick={() => hide()} />
+        <nav className="drawer-panel flex flex-col gap-1 overflow-y-auto overscroll-contain rounded-l-[28px] bg-dock px-3 pb-[calc(env(safe-area-inset-bottom)+16px)] pt-[calc(env(safe-area-inset-top)+20px)] text-dock-ink">
+          <button type="button" aria-label="Close menu" onClick={() => hide()} className="mb-3 mr-2 grid h-10 w-10 shrink-0 place-items-center self-end rounded-full bg-dock-ink/10 active:scale-90">
+            {icon("M6 6l12 12M18 6L6 18", 20)}
+          </button>
+          {[...TABS, { href: "/settings", label: "Settings", d: SETTINGS }].map((t) => {
+            const on = match(path, t.href);
+            return (
+              <Link
+                key={t.href}
+                href={t.href}
+                prefetch
+                aria-current={on ? "page" : undefined}
+                onNavigate={(e) => {
+                  e.preventDefault();
+                  if (t.href === "/settings" && !on) rememberPage(path + location.search); // where "Back" goes
+                  hide(() => slideTo(router, path, t.href));
+                }}
+                className={`flex h-[52px] shrink-0 items-center gap-3 rounded-full px-4 text-[17px] font-medium active:scale-[0.98] ${on ? "bg-dock-on text-dock-on-ink" : "text-dock-ink/75"}`}
+              >
+                {icon(t.d)}
+                {t.label}
+              </Link>
+            );
+          })}
+        </nav>
+      </dialog>
+    </div>
   );
 }
 
@@ -248,7 +358,7 @@ export function SettingsButton() {
         setTapped(path);
         if (!open) rememberPage(path + location.search); // with the chosen filter
       }}
-      className={`card relative grid h-10 w-10 shrink-0 place-items-center !rounded-full transition active:scale-90 ${on ? "!bg-ink text-on-ink" : "text-ink"}`}
+      className={`card relative grid h-10 w-10 shrink-0 side:max-md:hidden place-items-center !rounded-full transition active:scale-90 ${on ? "!bg-ink text-on-ink" : "text-ink"}`}
     >
       <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
         <circle cx="12" cy="12" r="3" />

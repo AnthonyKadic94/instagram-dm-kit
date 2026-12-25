@@ -73,9 +73,12 @@ function vercel(args, input) {
   return { ok: r.status === 0, out: `${r.stdout || ""}\n${r.stderr || ""}` };
 }
 /** The end of a command's output, with anything that looks like a secret hidden. */
-export function tail(out) {
-  let t = out.trim().split("\n").slice(-12).join("\n");
-  for (const [k, v] of Object.entries(readEnv())) if (/SECRET|TOKEN|KEY|POSTGRES/.test(k) && v.length > 7) t = t.split(v).join("[hidden]");
+export const tail = (out) => hide(out.trim().split("\n").slice(-12).join("\n"));
+/** Hides keys. With `personal` also names, addresses and everything else in the settings. @param {string} t */
+export function hide(t, personal = false) {
+  const values = Object.entries(readEnv()).filter(([k, v]) => (personal ? k !== "META_GRAPH_VERSION" && v.length > 2 : /SECRET|TOKEN|KEY|POSTGRES/.test(k) && v.length > 7)).map(([, v]) => v);
+  for (const v of values.sort((a, b) => b.length - a.length)) t = t.split(v).join("[hidden]"); // the longest first: one can be part of another
+  if (personal) t = t.replace(/[\w.+-]+@[\w-]+\.[\w.-]+|[\w.-]+\.(vercel\.app|supabase\.co)\b/g, "[hidden]");
   return t.replace(/postgres(ql)?:\/\/\S+/g, "[hidden]").replace(/\b(EAA|sb_secret_)[\w-]+/g, "[hidden]");
 }
 function uploadSettings(names) {

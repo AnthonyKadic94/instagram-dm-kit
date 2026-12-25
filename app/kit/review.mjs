@@ -9,7 +9,7 @@ const AREAS = [
   [/^src\/lib\/release\.mjs$|^kit\/(update|review)\.mjs$/, "how updates are checked"],
   [/^src\/(proxy\.ts|lib\/auth\.ts|lib\/supabase\/|app\/login\/)/, "who can log in"],
   [/^src\/app\/api\//, "addresses the internet can reach"],
-  [/^kit\/(setup|migrate|private)\.mjs$|^kit\/.*\.sh$/, "what runs on this computer"],
+  [/^kit\/(setup|migrate|private|repair)\.mjs$|^kit\/.*\.sh$/, "what runs on this computer"],
   [/(^|\/)(CLAUDE|AGENTS|SETUP)\.md$|mcp\.json$|^mcp\//, "instructions and tools for Claude"],
   [/^(package(-lock)?\.json|next\.config\.ts|vercel\.json)$/, "building blocks and hosting"],
   [/^supabase\//, "the database"],

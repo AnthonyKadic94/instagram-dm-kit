@@ -55,6 +55,9 @@ export function useUnsavedGuard(dirty: boolean) {
     };
   }, []);
 
+  // The question has to be on top: close the menu of the phone (MenuButton in nav.tsx).
+  useEffect(() => { if (exit) dispatchEvent(new Event("close-menu")); }, [exit]);
+
   const leave = (to: Exit) => {
     leaving.current = true;
     setExit(null);

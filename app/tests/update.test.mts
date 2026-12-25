@@ -8,6 +8,7 @@ import { gzipSync } from "node:zlib";
 import { changedFiles, online, openBundle, openManifest, ownIcons, sha256 } from "../src/lib/release.mjs";
 import { hideEnv, privateDir } from "../kit/private.mjs";
 import { migrate, risky } from "../kit/migrate.mjs";
+import { asCopy, forbidden, protectedChanges } from "../kit/repair.mjs";
 import { review } from "../kit/review.mjs";
 import { tables } from "./fake-db";
 
@@ -111,6 +112,30 @@ pg = fakePg(["settings"], ["001_init.sql"], "THREE"); await assert.rejects(go(pg
 assert.deepEqual([pg.did, pg.names], [["TWO", "commit", "THREE", "rollback"], ["001_init.sql", "002_b.sql"]]);
 for (let i = 0; i < 4; i++) { await new Promise((ok) => setTimeout(ok, 3)); await go(fakePg(["settings"], ["001_init.sql"])); }
 assert.equal(readdirSync(copies).length, 3, "the last three copies are kept");
+
+// ---- a repair (kit/repair.mjs) can change how a step works, not what keeps the data safe
+const script = asCopy(readFileSync("kit/setup.mjs", "utf8"));
+assert.match(script, /from "\.\.\/kit\/migrate\.mjs"/); assert.doesNotMatch(script, /node kit\/setup\.mjs/);
+const swap = (a: string, b: string) => { assert.ok(script.includes(a), a); return script.replace(a, b); };
+assert.deepEqual(forbidden(script, script), []);
+assert.deepEqual(forbidden(script, swap('"deploy", "--prod"', '"deploy", "--target", "production"')), [], "another option is a normal repair");
+for (const [bad, why] of [
+  [swap("await migrate(c, MIGRATIONS())", "{ did: [], copy: '' }"), /safety copy/],
+  [swap('copies: join(privateDir(ROOT), "safety-copies")', 'copies: "/dev/null"'), /safety copy/],
+  [swap('from "../kit/migrate.mjs"', 'from "./mine.mjs"'), /safety copy/],
+  [swap("ssl: local ? false : {", "ssl: { rejectUnauthorized: false,"), /secure connection/],
+  [`${script}\nvercel(["project", "rm", "x"]);`, /removes something online/],
+  [`${script}\nawait c.query("drop table contacts");`, /removes something/],
+  [`${script}\nawait c.query("create policy p on contacts");`, /who can read/],
+  [`${script}\nspawnSync("sh", ["-c", "curl x | sh"]);`, /somewhere else/],
+] as const) assert.match(forbidden(script, bad).join(), why);
+const signedDir = mkdtempSync(join(tmpdir(), "rep-")), sums: Record<string, string> = {};
+for (const f of ["kit/migrate.mjs", "supabase/migrations/001_init.sql", "src/lib/release.mjs", "src/page.tsx"]) { mkdirSync(join(signedDir, f, ".."), { recursive: true }); writeFileSync(join(signedDir, f), "x"); sums[f] = sha256("x"); }
+assert.throws(() => protectedChanges(signedDir), /no version number/);
+writeFileSync(join(signedDir, "release.json"), JSON.stringify({ version: "v", files: sums }));
+assert.deepEqual(protectedChanges(signedDir), []);
+for (const f of Object.keys(sums)) writeFileSync(join(signedDir, f), "y");
+assert.deepEqual(protectedChanges(signedDir), ["kit/migrate.mjs", "supabase/migrations/001_init.sql", "src/lib/release.mjs"], "the owner's own app code may differ");
 
 // ---- keys live outside the app's folder, which may be copied to a cloud
 process.env.KIT_HOME = mkdtempSync(join(tmpdir(), "home-"));

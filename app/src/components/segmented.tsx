@@ -3,7 +3,7 @@
 import { LiquidPill, LiquidStart } from "./liquid";
 
 /** Pill group with a liquid ink thumb (design system: "Segmented control"). */
-export function Segmented<T extends string>({ value, onChange, options, label, small }: { value: T; onChange: (v: T) => void; options: { id: T; label: string }[]; label: string; small?: boolean }) {
+export function Segmented<T extends string>({ value, onChange, options, label, small }: { value: T; onChange: (v: T) => void; options: { id: T; label: React.ReactNode }[]; label: string; small?: boolean }) {
   return (
     <div role="radiogroup" aria-label={label} className="relative inline-flex max-w-full flex-wrap rounded-[22px] bg-fill p-1">
       <LiquidPill active={value} />

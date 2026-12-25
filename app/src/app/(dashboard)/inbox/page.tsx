@@ -49,7 +49,7 @@ export default async function Inbox(props: PageProps<"/inbox">) {
       <FreshInbox at={now()} />
       <h1 className={`page-title mb-2 ${chosen ? "hidden md:block" : ""}`}>Inbox</h1>
       {/* phone: list OR conversation (?c=…); desktop: both side by side */}
-      <div className="grid h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-13.5rem)] min-h-[420px] grid-cols-1 gap-4 md:h-[calc(100dvh-15rem)] md:grid-cols-[320px_1fr]">
+      <div className="grid h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-13.5rem)] min-h-[420px] grid-cols-1 gap-4 side:-mb-16 side:h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-9rem)] md:h-[calc(100dvh-15rem)] side:md:h-[calc(100dvh-11rem)] md:grid-cols-[320px_1fr]">
         <div className={`card overflow-y-auto ${chosen ? "hidden md:block" : ""}`}>
           <ul>
             {(recent || []).map((c) => (

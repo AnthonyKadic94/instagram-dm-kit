@@ -4,6 +4,7 @@
  *   node kit/update.mjs                      looks for a new version and shows what is different. Changes nothing.
  *   node kit/update.mjs --install <version>  after the owner's yes: installs exactly the version that was looked at
  *   node kit/update.mjs --finish             the last steps again: test, database, online
+ *   node kit/update.mjs --finish --repaired  the same, with the repaired copy of setup.mjs (kit/repair.mjs)
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -59,12 +60,15 @@ function finish() {
   if (!run("npm", ["ci"])) throw new Error("The app's parts couldn't be installed.");
   if (!run("npm", ["test"])) throw new Error("The tests of the new version failed.");
 }
+const REPAIRED = process.argv.includes("--repaired");
+const STEP = REPAIRED ? ["kit/repair.mjs", "run"] : ["kit/setup.mjs"];
+const AGAIN = "Read “When a step fails” in SETUP.md. When the cause is gone, run: node kit/update.mjs --finish";
 /** Database first: a new version only adds things there, so the version that is still online keeps working. */
 function online() {
-  if (!run("node", ["kit/setup.mjs", "migrate"])) throw new Error("The database couldn't be updated. The old version is still online and works. Fix the cause and run: node kit/update.mjs --finish");
-  if (!run("node", ["kit/setup.mjs", "deploy"])) throw new Error("The new version isn't online yet. The old one still works. Fix the cause and run: node kit/update.mjs --finish");
+  if (!run("node", [...STEP, "migrate"])) throw new Error(`The database couldn't be updated. The old version is still online. ${AGAIN}`);
+  if (!run("node", [...STEP, "deploy"])) throw new Error(`Putting the new version online failed. ${AGAIN}`);
   rmSync(NEW, { recursive: true, force: true });
-  console.log(`OK    Version ${readRelease(ROOT)?.name || ""} is online.`);
+  console.log(`OK    Version ${readRelease(ROOT)?.name || ""} is online.${REPAIRED ? '\nNEXT  node kit/repair.mjs report "<what failed, in one sentence>"' : ""}`);
 }
 
 function install(mine, version) {
@@ -79,6 +83,7 @@ function install(mine, version) {
   for (const p of icons) files.delete(p);
   for (const p of Object.keys(mine.files)) if (!files.has(p) && !icons.includes(p)) rmSync(join(ROOT, p), { force: true });
   put(ROOT, files);
+  rmSync(join(ROOT, ".repair"), { recursive: true, force: true }); // a repair belongs to one version
   try {
     finish();
   } catch (e) {

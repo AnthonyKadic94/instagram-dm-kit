@@ -46,3 +46,6 @@ next-env.d.ts
 
 # a new version waiting to be combined (kit/update.mjs)
 .new-version
+
+# a repaired copy of a setup step (kit/repair.mjs)
+.repair
