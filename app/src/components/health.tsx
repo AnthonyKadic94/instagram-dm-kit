@@ -91,6 +91,12 @@ export function HeaderStatus() {
   );
 }
 
+/** The same, as a dot on the logo: the narrow menu of a tablet has no room for words. */
+export function HealthDot({ className = "" }: { className?: string }) {
+  if (!broken(useHealth().report).length) return null;
+  return <i role="img" aria-label="Action needed" className={`h-2.5 w-2.5 rounded-full bg-red ${className}`} />;
+}
+
 /** Under the Overview title: the result of the last check in one line. Opens the full list in Settings. */
 export function HealthSummary() {
   const { report, checking, failed } = useHealth();

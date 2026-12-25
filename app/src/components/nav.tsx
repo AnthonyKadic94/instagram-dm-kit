@@ -3,7 +3,9 @@
 import Link, { useLinkStatus } from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { HeaderStatus, HealthDot } from "./health";
 import { LiquidPill, LiquidStart } from "./liquid";
+import { Logo } from "./logo";
 
 export const spring = { type: "spring", stiffness: 420, damping: 36, mass: 0.9 } as const;
 
@@ -91,6 +93,10 @@ function useLoadAhead() {
   }, [router]);
 }
 
+const GEAR = "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z";
+/** Settings only shows in the menu on the left; everywhere else there is the gear at the top right. */
+const DOCK = [...TABS, { href: "/settings", label: "Settings", d: GEAR }];
+
 /* The pill of the dock: how long it travels, its curve, and how long it is on its way before the page follows. */
 const GLIDE = 380;
 const EASE = "cubic-bezier(0.5, 0, 0.2, 1)";
@@ -110,18 +116,19 @@ function DockPill({ at }: { at: number }) {
     const pill = ref.current;
     const box = pill?.parentElement;
     if (!pill || !box) return;
+    /** False when the item isn't in this menu: Settings is only in the menu on the left. */
     const place = (move: boolean) => {
       const down = getComputedStyle(box).flexDirection === "column"; // the menu on the left
       const items = box.querySelectorAll<HTMLElement>("[data-dock]");
-      const item = items[at];
+      const item = items[at]?.offsetWidth ? items[at] : undefined;
       box.toggleAttribute("data-liquid-ready", !!item);
       pill.style.opacity = item ? "1" : "0";
-      if (!item) return;
+      if (!item) return false;
       pill.style.transition = move ? `translate ${GLIDE}ms ${EASE}, width ${GLIDE}ms ${EASE}, opacity 150ms` : "none";
       if (down) {
         pill.style.translate = `${item.offsetLeft}px ${item.offsetTop - pill.offsetTop}px`;
         pill.style.width = `${item.offsetWidth}px`;
-        return;
+        return true;
       }
       const style = getComputedStyle(item);
       const closed = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + 22; // 22 = the icon
@@ -129,12 +136,13 @@ function DockPill({ at }: { at: number }) {
       const name = item.querySelector<HTMLElement>("[data-name]")?.offsetWidth ?? 0; // 0 on narrow phones: no names there
       pill.style.translate = `${items[0].offsetLeft + at * (closed + gap)}px 0`;
       pill.style.width = `${closed + name}px`;
+      return true;
     };
     const move = was.current >= 0 && at >= 0 && was.current !== at && !calm();
-    place(move);
-    if (move) pill.animate([{ scale: "1", easing: "ease-in-out" }, { scale: "1.08 1.16", offset: 0.45, easing: "ease-in-out" }, { scale: "1" }], { duration: GLIDE });
-    was.current = at;
-    const again = () => place(false);
+    const there = place(move);
+    if (move && there) pill.animate([{ scale: "1", easing: "ease-in-out" }, { scale: "1.08 1.16", offset: 0.45, easing: "ease-in-out" }, { scale: "1" }], { duration: GLIDE });
+    was.current = there ? at : -1;
+    const again = () => { was.current = place(false) ? at : -1; };
     addEventListener("resize", again);
     addEventListener("menu-moved", again); // Settings > Appearance > Menu
     document.fonts?.ready.then(again);
@@ -151,7 +159,8 @@ function DockPill({ at }: { at: number }) {
  * Floating ink dock (all screen sizes). The white pill flows to the tapped item immediately,
  * before the page has arrived, so every tap gets instant feedback. The page blurs and fades out behind it
  * (.dock-fade in globals.css); that layer is under the save bar of the editor.
- * With Settings > Appearance > Menu on "side" it stands on the left (icons only on a tablet), and phones get the MenuButton.
+ * With Settings > Appearance > Menu on "side" it is a dark panel on the left instead (icons only on a tablet), with the
+ * app name at the top and Settings at the bottom, so the page has no header there. Phones get the MenuButton.
  */
 export function Dock() {
   useLoadAhead();
@@ -159,7 +168,7 @@ export function Dock() {
   const [tapped, setTapped] = useState<{ href: string; from: string } | null>(null);
   // A tap counts until the address changes; after that the address decides again.
   const pending = tapped && tapped.from === path ? tapped.href : null;
-  const active = pending ?? TABS.find((t) => match(path, t.href))?.href ?? null;
+  const active = pending ?? DOCK.find((t) => match(path, t.href))?.href ?? null;
   const router = useRouter();
   const wait = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(wait.current), [path]);
@@ -175,11 +184,22 @@ export function Dock() {
   return (
     <>
     <div aria-hidden style={{ viewTransitionName: "dock-fade" }} className="dock-fade"><i /><i /><i /><b /></div>
-    <nav style={{ viewTransitionName: "dock" }} className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-[calc(env(safe-area-inset-bottom)+12px)] md:pb-5 side:max-md:hidden side:md:inset-y-0 side:md:right-auto side:md:left-4 side:md:items-center side:md:p-0">
-      <div className="pointer-events-auto relative flex items-center gap-0.5 rounded-full bg-dock p-1.5 shadow-[0_12px_40px_rgba(0,0,0,0.25)] side:md:flex-col side:md:items-stretch side:md:gap-1 side:md:rounded-[30px] side:lg:w-[180px]">
-        <DockPill at={TABS.findIndex((t) => t.href === active)} />
-        {TABS.map((t) => {
+    <nav style={{ viewTransitionName: "dock" }} className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-[calc(env(safe-area-inset-bottom)+12px)] md:pb-5 side:max-md:hidden side:md:inset-y-0 side:md:right-auto side:md:p-0">
+      <div className="pointer-events-auto relative flex items-center gap-0.5 rounded-full bg-dock p-1.5 shadow-[0_12px_40px_rgba(0,0,0,0.25)] side:md:w-[var(--side)] side:md:flex-col side:md:items-stretch side:md:gap-1 side:md:overflow-y-auto side:md:overflow-x-hidden side:md:rounded-none side:md:px-3.5 side:md:pb-5 side:md:pt-[calc(env(safe-area-inset-top)+20px)] side:md:shadow-[inset_-1px_0_0_rgba(255,255,255,0.07)]">
+        <HomeLink className="mb-5 hidden shrink-0 items-center gap-2.5 active:opacity-70 side:md:flex side:md:max-lg:justify-center">
+          <span className="relative shrink-0">
+            <Logo height={40} />
+            <HealthDot className="absolute -right-1 top-0 lg:hidden" />
+          </span>
+          <span className="flex min-w-0 flex-col gap-1.5 max-lg:sr-only">
+            <span className="text-[14px] font-semibold leading-[1.15] text-dock-ink">DM Automation for Instagram</span>
+            <HeaderStatus />
+          </span>
+        </HomeLink>
+        <DockPill at={DOCK.findIndex((t) => t.href === active)} />
+        {DOCK.map((t) => {
           const on = active === t.href;
+          const settings = t.href === "/settings";
           return (
             <Link
               key={t.href}
@@ -189,9 +209,12 @@ export function Dock() {
               transitionTypes={swipe(path, t.href)}
               aria-label={t.label}
               aria-current={on ? "page" : undefined}
-              onClick={() => setTapped({ href: t.href, from: path })}
+              onClick={() => {
+                setTapped({ href: t.href, from: path });
+                if (settings && !on) rememberPage(path + location.search); // where "Back" goes
+              }}
               onNavigate={(e) => go(t.href, e)}
-              className={`relative flex h-12 items-center rounded-full px-2.5 transition-[color,scale] duration-300 active:scale-95 min-[400px]:px-3 ${on ? "text-dock-on-ink" : "text-dock-ink/60 hover:text-dock-ink"}`}
+              className={`relative h-12 shrink-0 items-center rounded-full px-2.5 ${settings ? "hidden side:md:mt-auto side:md:flex" : "flex"} transition-[color,scale] duration-300 active:scale-95 min-[400px]:px-3 ${on ? "text-dock-on-ink" : "text-dock-ink/60 hover:text-dock-ink"}`}
             >
               {on && <LiquidStart className="bg-dock-on" />}
               <span className="relative grid place-items-center">
@@ -360,10 +383,7 @@ export function SettingsButton() {
       }}
       className={`card relative grid h-10 w-10 shrink-0 side:max-md:hidden place-items-center !rounded-full transition active:scale-90 ${on ? "!bg-ink text-on-ink" : "text-ink"}`}
     >
-      <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-        <circle cx="12" cy="12" r="3" />
-        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-      </svg>
+      {icon(GEAR, 20)}
       <Pending className="absolute -right-0.5 -top-0.5 !h-3 !w-3 !border-[1.5px] text-ink" />
     </Link>
   );

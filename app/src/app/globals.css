@@ -72,7 +72,9 @@
 @custom-variant side (&:where(:root[data-menu="side"] *));
 :root { --side: 0px; }
 @media (min-width: 48rem) { :root[data-menu="side"] { --side: 76px; } }
-@media (min-width: 64rem) { :root[data-menu="side"] { --side: 196px; } }
+@media (min-width: 64rem) { :root[data-menu="side"] { --side: 220px; } }
+/* That menu is a dark panel in both themes; in the dark theme it is only a little lighter than the page. */
+@media (min-width: 48rem) { :root[data-menu="side"][data-theme="dark"] { --dock: #191a18; --dock-ink: #f4f4ef; --dock-on: #f4f4ef; --dock-on-ink: #141517; } }
 
 @theme inline {
   --color-bg: var(--bg);
