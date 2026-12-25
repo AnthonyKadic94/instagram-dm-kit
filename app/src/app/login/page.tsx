@@ -3,6 +3,7 @@ import { authClient } from "@/lib/supabase/server";
 import { isOwnerEmail, loginState } from "@/lib/auth";
 import { Logo } from "@/components/logo";
 import { SubmitButton } from "@/components/submit-button";
+import { APP } from "@/lib/name";
 
 async function login(formData: FormData) {
   "use server";
@@ -40,7 +41,7 @@ export default async function LoginPage(props: PageProps<"/login">) {
         <div className="flex items-center gap-3">
           <Logo height={48} />
           <div>
-            <h1 className="text-[24px] font-bold leading-tight tracking-[-0.02em]">DM Automation for Instagram</h1>
+            <h1 className="text-[24px] font-bold leading-tight tracking-[-0.02em]">{APP}</h1>
             <p className="text-[13px] text-muted">Owner login</p>
           </div>
         </div>

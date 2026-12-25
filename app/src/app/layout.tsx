@@ -1,13 +1,14 @@
 import type { Metadata, Viewport } from "next";
+import { APP } from "@/lib/name";
 import { getHide, getMenu, getTheme, THEME_COLOR } from "@/lib/theme";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "DM Automation for Instagram",
+  title: APP,
   description: "Instagram comment-to-DM automation",
   robots: { index: false, follow: false },
   // iPhone: "Add to Home Screen" opens it full-screen like an app
-  appleWebApp: { capable: true, title: process.env.APP_NAME || "DM Automation for Instagram", statusBarStyle: "default" },
+  appleWebApp: { capable: true, title: process.env.APP_NAME || APP, statusBarStyle: "default" },
 };
 
 export async function generateViewport(): Promise<Viewport> {

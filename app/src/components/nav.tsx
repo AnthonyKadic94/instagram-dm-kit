@@ -4,6 +4,7 @@ import Link, { useLinkStatus } from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { HeaderStatus, HealthDot } from "./health";
+import { APP } from "@/lib/name";
 import { LiquidPill, LiquidStart } from "./liquid";
 import { Logo } from "./logo";
 
@@ -192,7 +193,7 @@ export function Dock() {
             <HealthDot className="absolute -right-1 top-0 lg:hidden" />
           </span>
           <span className="flex min-w-0 flex-col gap-1.5 max-lg:sr-only">
-            <span className="text-[14px] font-semibold leading-[1.15] text-dock-ink">DM Automation for Instagram</span>
+            <span className="text-[15px] font-semibold leading-none text-dock-ink">{APP}</span>
             <HeaderStatus />
           </span>
         </HomeLink>

@@ -1,4 +1,5 @@
 import { requireOwner } from "@/lib/auth";
+import { APP } from "@/lib/name";
 import { db } from "@/lib/supabase/admin";
 import { Dock, HomeLink, MenuButton, SettingsButton } from "@/components/nav";
 import { Logo } from "@/components/logo";
@@ -16,7 +17,7 @@ export default async function DashboardLayout({ children }: LayoutProps<"/">) {
         <HomeLink className="flex min-w-0 flex-1 items-center gap-2.5 active:opacity-70">
           <Logo height={40} />
           <span className="flex h-9 min-w-0 flex-col justify-center gap-[3px]">
-            <span className="text-[15px] font-semibold leading-none">DM Automation for Instagram</span>
+            <span className="text-[15px] font-semibold leading-none">{APP}</span>
             <HeaderStatus />
           </span>
         </HomeLink>

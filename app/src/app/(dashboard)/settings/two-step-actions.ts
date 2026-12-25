@@ -4,6 +4,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { requireOwner } from "@/lib/auth";
 import { authClient } from "@/lib/supabase/server";
 import { saveTwoStep, TWO_STEP_TAG } from "@/lib/two-step";
+import { APP } from "@/lib/name";
 
 const changed = () => { revalidateTag(TWO_STEP_TAG, { expire: 0 }); revalidatePath("/settings"); };
 
@@ -15,7 +16,7 @@ export async function startTwoStep(): Promise<{ id: string; qr: string; secret: 
   if (failed) return { error: failed.message };
   if (have.totp.length) return { error: "Two-step login is already on." };
   for (const f of have.all) if (f.status !== "verified") await mfa.unenroll({ factorId: f.id }); // an attempt that wasn't finished
-  const { data, error } = await mfa.enroll({ factorType: "totp", issuer: "DM Automation" });
+  const { data, error } = await mfa.enroll({ factorType: "totp", issuer: APP });
   if (error) return { error: error.message };
   const svg = data.totp.qr_code.replace(/^data:image\/svg\+xml;utf-?8,/, "");
   return { id: data.id, qr: `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`, secret: data.totp.secret };
