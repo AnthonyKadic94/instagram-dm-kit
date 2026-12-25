@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ig-dm-automation": {
+      "command": "npx",
+      "args": ["tsx", "mcp/server.mts"]
+    }
+  }
+}

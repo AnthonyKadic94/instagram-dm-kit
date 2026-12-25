@@ -1,0 +1,74 @@
+"use client";
+
+import { useRef, useState } from "react";
+import type { FunnelSet } from "@/lib/funnel";
+import { ActivityCard } from "./activity";
+import { FunnelRibbon, stageColor } from "./funnel-ribbon";
+import { Morph } from "./morph";
+import { LinkButton } from "./nav";
+
+/** Funnel with a pill to choose one reel, and on the Overview also one to choose the automation. */
+export function FunnelCard({ data, title = "Funnel", choose, dummy }: { data: FunnelSet; title?: string; /** Made-up numbers: says so in the corner. */ dummy?: boolean; /** Overview: pick the automation here. */ choose?: boolean }) {
+  const [auto, setAuto] = useState(data.automations[0]?.id);
+  const [reel, setReel] = useState("");
+  const [part, setPart] = useState<string | null>(null); // the part of the funnel in the chart; null = everything
+  const chart = useRef<HTMLDivElement>(null);
+  const a = data.automations.find((x) => x.id === auto) || data.automations[0];
+  if (!a) return null;
+  const reels = a.funnels.filter((f) => f.key);
+  const now = a.funnels.find((f) => f.key === reel) || a.funnels[0];
+  const post = now.key ? data.posts[now.key] : null;
+  const pill = "input !w-auto max-w-full truncate !rounded-full !py-2 !pl-4 !text-[14px] font-medium";
+  const pick = (key: string) => {
+    setPart(part === key ? null : key);
+    if (part !== key) chart.current?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  };
+  const at = now.stages.findIndex((s) => s.key === part);
+  const card = (
+    <section data-shared={choose ? undefined : a.id} className="card space-y-4 p-5">
+      <div className="flex items-start justify-between gap-3">
+        <h2 className="card-title">{title} <span className="text-[16px] font-medium text-muted">all time</span></h2>
+        {dummy && <DummyBadge />}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {choose && (
+          <select aria-label="Automation" className={pill} value={a.id} onChange={(e) => { setAuto(e.target.value); setReel(""); }}>
+            {data.automations.map((x) => <option key={x.id} value={x.id}>{x.name}{x.active ? "" : " (off)"}</option>)}
+          </select>
+        )}
+        {reels.length > 0 && (
+          <select aria-label="Reel" className={pill} value={now.key} onChange={(e) => setReel(e.target.value)}>
+            <option value="">{reels.length === 1 ? "All reels" : `All reels (${reels.length})`}</option>
+            {reels.map((f, i) => <option key={f.key} value={f.key}>{i + 1}. {cut(data.posts[f.key]?.title || "Reel")}</option>)}
+          </select>
+        )}
+      </div>
+      {post && (
+        <div key={now.key} className="inset fade-in flex items-center gap-3 p-3">
+          <span className="h-24 w-[72px] shrink-0 overflow-hidden rounded-xl bg-off">{post.image && <img src={post.image} alt="" loading="lazy" className="h-full w-full object-cover" />}</span>
+          <span className="min-w-0">
+            <span className="line-clamp-3 break-words text-[14px] font-medium leading-snug">{post.title}</span>
+            {post.permalink && <a href={post.permalink} target="_blank" rel="noopener noreferrer" className="link mt-1 inline-block text-[13px]">Open on Instagram ↗</a>}
+          </span>
+        </div>
+      )}
+      <FunnelRibbon key={a.id} stages={now.stages} {...(choose ? {} : { picked: part, onPick: pick })} />
+      {!choose && <p className="text-[13px] text-muted">Tap a part to see it per day.</p>}
+      {a.comment && !dummy && <p className="text-[12px] leading-snug text-muted">{now.stages[0].value === null ? "Instagram gives no views for this. " : "Views count from the day a reel was posted, the rest from the day this automation started. "}Conversion is how many went on to the next step.</p>}
+      {choose && <LinkButton href={`/automations/${a.id}/results`} className="btn btn-sm">See results</LinkButton>}
+    </section>
+  );
+  if (choose) return card;
+  return (
+    <>
+      <Morph name={`card-${a.id}`}>{card}</Morph>
+      <div ref={chart} className="scroll-mb-28 scroll-mt-4">
+        <ActivityCard days={data.days} parts={now.daily} reel={now.key} part={at < 0 ? null : part} setPart={setPart} color={at < 0 ? null : stageColor(at, now.stages.length)} dummy={dummy} />
+      </div>
+    </>
+  );
+}
+
+export const DummyBadge = () => <span className="shrink-0 rounded-full bg-fill px-2.5 py-1 text-[11px] font-medium leading-none text-muted">Dummy data</span>;
+
+const cut = (s: string) => (s.length > 34 ? `${s.slice(0, 33).trimEnd()}…` : s);

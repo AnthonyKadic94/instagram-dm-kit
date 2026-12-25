@@ -1,0 +1,47 @@
+import { db } from "@/lib/supabase/admin";
+
+export const dynamic = "force-dynamic";
+export const metadata = { title: "Privacy Policy" };
+
+/**
+ * Public privacy notice (GDPR Art. 13). Meta also requires a privacy policy URL for the app.
+ * Fill in the controller details via env vars: PRIVACY_CONTROLLER, PRIVACY_CONTACT_EMAIL, PRIVACY_ADDRESS.
+ * This is a solid starting template, not legal advice: have it reviewed for your situation.
+ */
+export default async function Privacy() {
+  const { data: s } = await db().from("settings").select("brand_name, ig_username, retention_days").eq("id", 1).single();
+  const controller = process.env.PRIVACY_CONTROLLER || s?.brand_name || "[Your name / business]";
+  const contact = process.env.PRIVACY_CONTACT_EMAIL || "[privacy contact email]";
+  const address = process.env.PRIVACY_ADDRESS || "[business address]";
+  const days = s?.retention_days ?? 730;
+
+  return (
+    <main className="max-w-2xl mx-auto px-6 py-12 text-sm leading-relaxed space-y-4 text-ink">
+      <h1 className="text-2xl font-semibold">Privacy Policy</h1>
+      <p className="text-muted">Last updated: {new Date().getFullYear()}</p>
+
+      <h2 className="font-semibold text-base pt-2">Who we are</h2>
+      <p>{controller}, {address} (“we”) is the controller of the personal data described here. Contact: {contact}.</p>
+
+      <h2 className="font-semibold text-base pt-2">What we collect and why</h2>
+      <ul className="list-disc pl-5 space-y-1">
+        <li><b>Instagram interaction data</b>: your Instagram-scoped ID, username, name, profile picture, whether you follow {s?.ig_username ? `@${s.ig_username}` : "our account"}, your comment and the messages you send us. Purpose: to reply to your comment or message and send you what you asked for. Legal basis: Art. 6(1)(b) GDPR (your request) and 6(1)(f) (our legitimate interest in answering messages).</li>
+        <li><b>Email address</b>: only if you give it to us in the chat. Purpose: to email you the resource you requested. Legal basis: Art. 6(1)(b) GDPR.</li>
+        <li><b>Newsletter</b>: only if you say “yes” in the chat when we ask if we may email you. We store when you said yes and what we asked. We send newsletters through a separate mailing service, which receives your name and email address for that purpose. Legal basis: your consent, Art. 6(1)(a) GDPR. You can withdraw it at any time with the unsubscribe link in every email.</li>
+        <li><b>Basic analytics</b>: whether a link we sent was opened, to measure what content is useful (Art. 6(1)(f)).</li>
+      </ul>
+
+      <h2 className="font-semibold text-base pt-2">Processors and where data is stored</h2>
+      <p>Data is stored in the EU with Supabase (database, Frankfurt region). The app runs on Vercel (EU region). Emails are sent via Resend. Messages are exchanged through Meta Platforms (Instagram). These providers act as processors under data processing agreements; transfers outside the EU, if any, rely on the EU-US Data Privacy Framework or Standard Contractual Clauses.</p>
+
+      <h2 className="font-semibold text-base pt-2">How long we keep it</h2>
+      <p>Contacts with no interaction for {days} days are deleted automatically. If you said yes to our emails, we keep your details until you withdraw that or ask us to delete them.</p>
+
+      <h2 className="font-semibold text-base pt-2">Your rights</h2>
+      <p>You have the right to access, rectify, erase, restrict or object to processing of your data, to data portability, and to withdraw consent at any time. Email {contact} or DM us on Instagram and we&apos;ll act on it within 30 days. You can also lodge a complaint with your data protection authority.</p>
+
+      <h2 className="font-semibold text-base pt-2">Deleting your data via Instagram</h2>
+      <p>If you remove our app&apos;s access in Instagram settings, Meta sends us a deletion request and we delete all data we hold about your Instagram account.</p>
+    </main>
+  );
+}

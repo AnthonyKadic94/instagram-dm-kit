@@ -1,0 +1,455 @@
+"use client";
+
+import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { useRouter } from "next/navigation";
+import { AnimatePresence, motion } from "framer-motion";
+import { buttonAction, directSteps, EMAIL_TEXTS, flowProblems, mediaIds, missingPermission, opensWithLink, type Automation, type Step, type StepType } from "@/lib/types";
+import type { IgMedia } from "@/lib/instagram";
+import type { LibraryEntry } from "@/lib/library-items";
+import { saveAutomation, toggleAutomation } from "../../actions";
+import { LinkButton, spring } from "@/components/nav";
+import { RemovePopup } from "@/components/remove-automation";
+import { Popup } from "@/components/popup";
+import { DrawnCheck } from "@/components/saved";
+import { foldAway } from "@/lib/fold";
+import { PencilIcon } from "@/components/pencil-icon";
+import { Segmented } from "@/components/segmented";
+import { PostPicker, type PickablePost } from "./post-picker";
+import { LibraryLink } from "./library-link";
+import { ChatPreview } from "./chat-preview";
+import { VIEW_BUTTON } from "./view-button";
+import { FILL_AREA, Variables, type Variable } from "./variables";
+import { useEdits, useUnsavedGuard } from "./unsaved-guard";
+import { ReplyPills, withDraft } from "./reply-pills";
+import { StepFields } from "./step-fields";
+import { between, buttonTooLong, deliveryOf, EMAIL_STEPS, lateFollowCheck, newStep, STEP_INFO, withFollowCheck, type Delivery } from "./steps";
+
+export default function Editor({ initial, media, mediaError, emailOn, library, results }: { initial: Automation; media: IgMedia[]; mediaError: string | null; emailOn: boolean; library: LibraryEntry[]; /** Null while it is new. */ results: ReactNode }) {
+  const [a, setA] = useState<Automation>(initial);
+  const [keywords, setKeywords] = useState(initial.keywords.join(", "));
+  const [error, setError] = useState<string | null>(null);
+  const { saved, changed, begin } = useEdits();
+  const [items, setItems] = useState(library); // grows when something is added from here
+  const nameField = useRef<HTMLTextAreaElement>(null);
+  const [askDelete, setAskDelete] = useState(false);
+  const [showResults, setShowResults] = useState(false); // same page, so unsaved changes stay
+  const [justSaved, setJustSaved] = useState(false);
+  useEffect(() => {
+    if (!justSaved) return;
+    const t = setTimeout(() => setJustSaved(false), 1800);
+    return () => clearTimeout(t);
+  }, [justSaved]);
+  const guard = useUnsavedGuard(!saved);
+  const [replyDraft, setReplyDraft] = useState("");
+  const [delivery, setDelivery] = useState<Delivery>(deliveryOf(initial.steps));
+  // What a switch between "direct" and "email" took out, so switching back restores it.
+  const parked = useRef<{ email: Step[]; deliver?: Step; opening?: Step; openingWasLink: boolean }>({ email: [], openingWasLink: false });
+  const [pending, start] = useTransition();
+  // "Discard changes" goes back to what was saved last; "Undo" brings the edits back.
+  type Edits = { a: Automation; keywords: string; replyDraft: string; delivery: Delivery };
+  const [lastSaved, setLastSaved] = useState<Edits>({ a: initial, keywords: initial.keywords.join(", "), replyDraft: "", delivery: deliveryOf(initial.steps) });
+  const [discarded, setDiscarded] = useState<Edits | null>(null);
+  useEffect(() => {
+    if (!discarded) return;
+    const t = setTimeout(() => setDiscarded(null), 8000);
+    return () => clearTimeout(t);
+  }, [discarded]);
+  const router = useRouter();
+
+  const set = <K extends keyof Automation>(k: K, v: Automation[K]) => {
+    setA((p) => ({ ...p, [k]: v }));
+    changed();
+  };
+  const setStep = (i: number, patch: Partial<Step>) => set("steps", a.steps.map((s, j) => (j === i ? ({ ...s, ...patch } as Step) : s)));
+  const move = (i: number, d: number) => {
+    const s = [...a.steps];
+    const [x] = s.splice(i, 1);
+    s.splice(i + d, 0, x);
+    set("steps", s);
+  };
+
+  const show = (e: Edits) => {
+    setA(e.a);
+    setKeywords(e.keywords);
+    setReplyDraft(e.replyDraft);
+    setDelivery(e.delivery);
+    setError(null);
+  };
+  function discard() {
+    setDiscarded({ a, keywords, replyDraft, delivery });
+    show(lastSaved);
+    begin()();
+  }
+  function undoDiscard() {
+    if (!discarded) return;
+    show(discarded);
+    changed();
+    setDiscarded(null);
+  }
+
+  function switchDelivery(to: Delivery) {
+    if (to === delivery) return;
+    let steps = [...a.steps];
+    const first = steps.find((s) => s.type === "opening_dm"); // a follow check can come before it
+    const swapFirst = (to: Step) => { steps = steps.map((s) => (s === first ? to : s)); };
+    const p = parked.current;
+    if (to === "email") {
+      // Already asked for after the link: move it in front instead of asking twice.
+      const asked = steps.filter((s) => EMAIL_STEPS.includes(s.type));
+      if (asked.length) p.email = asked;
+      steps = steps.filter((s) => !EMAIL_STEPS.includes(s.type));
+      p.openingWasLink = first?.type === "opening_dm" && buttonAction(first) === "link";
+      if (first?.type === "opening_dm") {
+        // "Here it is, tap to open" is wrong when something still comes first. Only the untouched example text is replaced.
+        const [example] = directSteps();
+        const untouched = example.type === "opening_dm" && first.text === example.text && first.button_label === example.button_label;
+        p.opening = untouched ? first : undefined;
+        swapFirst({ ...first, ...(untouched ? EMAIL_TEXTS.opening : {}), button_action: "next" });
+      }
+      if (!steps.some((s) => s.type === "deliver")) steps.push(p.deliver ?? newStep("deliver"));
+      steps = steps.map((s) => (s.type === "deliver" ? { ...s, send_email: true } : s));
+      // First permission, then the address. Whatever was there before the switch comes back in its own order.
+      const email = p.email.some((s) => s.type === "ask_email") ? p.email : [newStep("newsletter_optin"), newStep("ask_email")];
+      const upToAsk = email.findIndex((s) => s.type === "ask_email") + 1;
+      steps.splice(steps.findIndex((s) => s.type === "deliver"), 0, ...email.slice(0, upToAsk));
+      steps.push(...email.slice(upToAsk));
+    } else {
+      p.email = steps.filter((s) => EMAIL_STEPS.includes(s.type));
+      steps = steps.filter((s) => !EMAIL_STEPS.includes(s.type)).map((s) => (s.type === "deliver" ? { ...s, send_email: false } : s));
+      if (p.openingWasLink && first) {
+        p.deliver = steps.find((s) => s.type === "deliver");
+        steps = steps.filter((s) => s.type !== "deliver");
+      }
+      const example = first?.type === "opening_dm" && first.text === EMAIL_TEXTS.opening.text && first.button_label === EMAIL_TEXTS.opening.button_label;
+      if (p.opening && example) swapFirst(p.opening);
+      else if (p.openingWasLink && first?.type === "opening_dm") swapFirst({ ...first, button_action: "link" });
+    }
+    setDelivery(to);
+    set("steps", steps);
+  }
+
+  function save(activate?: boolean, then?: () => void) {
+    setError(null);
+    setDiscarded(null);
+    const markSaved = begin();
+    const public_replies = withDraft(a.public_replies.map((t) => t.trim()).filter(Boolean), replyDraft); // a typed but not yet added reply counts too
+    setReplyDraft("");
+    setA((p) => ({ ...p, public_replies }));
+    const body = { ...a, public_replies, active: activate ?? a.active, keywords: keywords.split(",").map((k) => k.trim()).filter(Boolean) };
+    const { id, created_at, updated_at, ...rest } = body;
+    void created_at; void updated_at;
+    start(async () => {
+      const r = await saveAutomation(id || null, JSON.stringify(rest));
+      if (!r.ok) {
+        guard.stay();
+        const why = r.error || "Could not save.";
+        // Turning off must always work, also when the new texts can't be saved yet.
+        if (activate !== false || !id || (await toggleAutomation(id, false))) return setError(why);
+        setA((p) => ({ ...p, active: false }));
+        setLastSaved((l) => ({ ...l, a: { ...l.a, active: false } }));
+        return setError(`It's off now, but your changes aren't saved yet. ${why}`);
+      }
+      markSaved();
+      setLastSaved({ a: body, keywords, replyDraft: "", delivery });
+      setJustSaved(true);
+      if (activate !== undefined) setA((p) => ({ ...p, active: activate }));
+      if (then) then();
+      else if (!id && r.id) guard.moveTo(`/automations/${r.id}`);
+      else router.refresh();
+    });
+  }
+
+  const posts: PickablePost[] = media.map((m) => ({
+    id: m.id, caption: m.caption, permalink: m.permalink, timestamp: m.timestamp, image: m.thumbnail_url || m.media_url,
+    kind: m.media_product_type === "REELS" ? "Reel" : m.media_type === "CAROUSEL_ALBUM" ? "Carousel" : "Post",
+  }));
+  // Saved posts that are older than the loaded ones still get their tile (details are only kept for the first).
+  mediaIds(initial).forEach((id, i) => {
+    if (posts.some((p) => p.id === id)) return;
+    posts.push(i ? { id, permalink: "" } : { id, caption: initial.media_caption || undefined, permalink: initial.media_permalink || "", image: initial.media_thumbnail || undefined });
+  });
+  const pickMedia = (ids: string[]) => {
+    const m = posts.find((x) => x.id === ids[0]);
+    changed();
+    setA((p) => ({ ...p, media_id: ids.join(",") || null, media_permalink: m?.permalink || null, media_caption: m?.caption ?? null, media_thumbnail: m?.image ?? null }));
+  };
+  const usesName = JSON.stringify([a.steps, a.public_replies]).includes("{resource_title}");
+  const firstLink = a.steps.findIndex((s) => buttonAction(s) === "link");
+  const problems = flowProblems(a);
+  // {email} is only known once they have sent it, so only after that question.
+  const variables = (i: number): Variable[] => [
+    { code: "first_name", label: "First name" },
+    { code: "last_name", label: "Last name" },
+    { code: "name", label: "Full name" },
+    { code: "username", label: "Username" },
+    ...(a.steps.slice(0, i).some((s) => s.type === "ask_email") ? [{ code: "email", label: "Email address" }] : []),
+    ...(delivery === "email" || usesName ? [{ code: "resource_title", label: "Name of the file or link" }] : []),
+  ];
+  const linkFirst = opensWithLink(a);
+  const askFirst = missingPermission(a.steps);
+  const addable = (Object.keys(STEP_INFO) as StepType[]).filter((t) => (t !== "newsletter_optin" || askFirst >= 0 || delivery === "email") && (t !== "ask_email" || !a.steps.some((s) => s.type === "ask_email")) && (t !== "follow_gate" || !a.steps.some((s) => s.type === "follow_gate")) && (t !== "opening_dm" || !a.steps.some((s) => s.type === "opening_dm")));
+  const addPermission = () => set("steps", [...a.steps.slice(0, askFirst), newStep("newsletter_optin"), ...a.steps.slice(askFirst)]);
+  const lateCheck = lateFollowCheck(a.steps);
+  const placeFollowCheck = () => { changed(); setA((p) => ({ ...p, steps: withFollowCheck(p.steps) })); };
+  const addStep = (t: StepType) => {
+    if (t === "follow_gate") return placeFollowCheck();
+    // Straight in the DM: before the link it is the email flow of part 2, after the link it just comes next (permission first).
+    if (t === "ask_email" && delivery === "direct") {
+      if (firstLink < 0) return switchDelivery("email");
+      return set("steps", [...a.steps, ...(a.steps.some((s) => s.type === "newsletter_optin") ? [] : [newStep("newsletter_optin")]), newStep(t)]);
+    }
+    return t === "newsletter_optin" && askFirst >= 0 ? addPermission() : set("steps", t === "opening_dm" ? (a.steps[0]?.type === "follow_gate" ? [a.steps[0], newStep(t), ...a.steps.slice(1)] : [newStep(t), ...a.steps]) : [...a.steps, t === "deliver" && delivery === "direct" ? ({ ...newStep(t), send_email: false } as Step) : newStep(t)]);
+  };
+
+  const fields = (i: number) => (
+    <div {...FILL_AREA}>
+      <StepFields variables={variables(i)} step={a.steps[i]} a={a} next={a.steps[i + 1]} nextNumber={i + 2} showEmail={delivery === "email"} ownsLink={i === firstLink} asksEmail={a.steps.slice(i + 1).some((x) => x.type === "ask_email")} linkLater={a.steps.slice(i + 1).some((x) => buttonAction(x) === "link")} items={items} onItem={(x) => setItems((l) => [x, ...l.filter((y) => y.id !== x.id)])} onLink={(v) => set("resource_url", v)} onChange={(p) => setStep(i, p)} />
+    </div>
+  );
+  const trouble = (i: number) => problems.filter((p) => p.step === i).map((p) => (
+    <p key={p.message} className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-orange/15 px-4 py-3 text-sm">
+      {p.message}
+      {buttonTooLong(a.steps[i]) && p.message.includes("too long") && (
+        <button type="button" className="btn btn-sm bg-tint/70" onClick={() => setStep(i, { button_action: "none" } as Partial<Step>)}>Send without a button</button>
+      )}
+    </p>
+  ));
+
+  return (
+    <div className="mx-auto max-w-[1040px] space-y-10 pb-44">
+      <div className="space-y-5">
+      <LinkButton href="/automations" className="card inline-flex h-10 items-center gap-1 !rounded-full pl-2.5 pr-4 text-[15px] font-medium transition active:scale-95">
+        <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M15 18l-6-6 6-6" /></svg>
+        Automations
+      </LinkButton>
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:gap-3">
+        {/* the invisible copy makes the field grow with the name, so long names wrap */}
+        <div className="flex min-w-0 items-start gap-2 md:mr-3">
+        <div className="page-title -mx-1 grid min-w-0 max-w-full [&>*]:col-start-1 [&>*]:row-start-1 [&>*]:rounded-2xl [&>*]:border-2 [&>*]:border-transparent [&>*]:px-1 [&>*]:[overflow-wrap:anywhere]">
+          <span aria-hidden className="invisible whitespace-pre-wrap">{a.name || " "}</span>
+          <textarea ref={nameField} aria-label="Automation name" rows={1} className="h-full w-0 min-w-full resize-none overflow-hidden bg-transparent outline-none focus:!border-ink/15" value={a.name} onChange={(e) => set("name", e.target.value.replace(/\n/g, " "))} />
+        </div>
+        <button type="button" aria-label="Rename this automation" title="Rename" className="btn mt-1 h-9 w-9 shrink-0 bg-tint/70 !p-0" onClick={() => nameField.current?.select()}><PencilIcon /></button>
+        </div>
+        <div className="flex shrink-0 items-center gap-3">
+        <label className={`flex h-[46px] min-w-0 flex-1 cursor-pointer items-center justify-between gap-4 rounded-full pl-5 pr-2.5 shadow-[0_6px_22px_rgba(20,21,23,0.08)] transition active:scale-[0.98] md:w-auto ${a.active ? "bg-green/40" : "bg-tint/80"}`}>
+          <span className="text-[17px] font-semibold">{pending ? "Saving…" : a.active ? "Live" : "Off"}</span>
+          <input type="checkbox" role="switch" aria-label="Automation is live" className="switch" checked={a.active} disabled={pending} onChange={() => save(!a.active)} />
+        </label>
+        {results && (
+          <button type="button" className={VIEW_BUTTON} onClick={() => { if (!showResults) router.refresh(); setShowResults(!showResults); }}>
+            {showResults ? "Edit automation" : "See results"}
+          </button>
+        )}
+        </div>
+        <AnimatePresence initial={false}>
+          {!saved && (
+            <motion.button key="save-top" type="button" className="btn-save save-glow shrink-0 !px-7 !py-3 !text-[17px]" initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} disabled={pending} onClick={() => save()}>
+              {pending ? <><span className="spinner" /> Saving…</> : "Save"}
+            </motion.button>
+          )}
+        </AnimatePresence>
+      </div>
+      </div>
+
+      {showResults && <motion.div initial={{ opacity: 0, y: 28, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={spring}>{results}</motion.div>}
+
+      {/* hidden, not removed: what you typed is still there when you come back */}
+      <div className={showResults ? "hidden" : "space-y-10"}>
+      {/* ---------------- trigger */}
+      <section className="card space-y-6 p-5 md:p-7">
+        <h2 className="card-title">1. Trigger</h2>
+        <div className="grid md:grid-cols-3 gap-4">
+          <div>
+            <label className="label">When someone…</label>
+            <select className="input" value={a.trigger_type} onChange={(e) => set("trigger_type", e.target.value as Automation["trigger_type"])}>
+              <option value="comment">comments on a post / reel</option>
+              <option value="dm_keyword">sends a DM with a keyword</option>
+              <option value="story_reply">replies to a story</option>
+              <option value="ref_link">opens an ig.me/m/ link with ?ref=</option>
+            </select>
+          </div>
+          <div>
+            <label className="label">{a.trigger_type === "ref_link" ? "Ref codes (comma separated)" : "Keywords (comma separated)"}</label>
+            <input className="input" value={keywords} placeholder="agent, workflow" onChange={(e) => { setKeywords(e.target.value); changed(); }} disabled={a.match_mode === "any" && a.trigger_type !== "ref_link"} />
+            {a.match_mode === "any" && a.trigger_type !== "ref_link" && <p className="mt-1 text-[13px] text-muted">Off, because “Match” is set to any text: every message counts, so no keyword is needed.</p>}
+          </div>
+          {a.trigger_type !== "ref_link" && (
+            <div>
+              <label className="label">Match</label>
+              <select className="input" value={a.match_mode} onChange={(e) => set("match_mode", e.target.value as Automation["match_mode"])}>
+                <option value="contains">contains the keyword</option>
+                <option value="exact">is exactly the keyword</option>
+                <option value="any">any text</option>
+              </select>
+            </div>
+          )}
+        </div>
+        {a.trigger_type === "ref_link" && (
+          <p className="text-xs text-muted">Share <code className="rounded-md bg-fill px-1.5 py-0.5">https://ig.me/m/YOUR_USERNAME?ref=CODE</code> in your bio, stories or ads. Anyone who opens it starts this flow.</p>
+        )}
+
+        {a.trigger_type === "comment" && (
+          <div>
+            {mediaError && <p className="mb-2 rounded-2xl bg-orange/15 px-4 py-3 text-sm text-ink">Couldn&apos;t load your posts ({mediaError}). Connect Instagram in Settings.</p>}
+            <PostPicker posts={posts} value={mediaIds(a)} onPick={pickMedia} />
+          </div>
+        )}
+
+        {a.trigger_type === "comment" && (
+          <div className="space-y-3">
+            <label className="inset flex h-11 w-full max-w-md cursor-pointer items-center justify-between gap-4 px-4 text-[15px] font-medium">
+              Auto-reply to the comment
+              <input type="checkbox" role="switch" className="switch" checked={a.public_reply_enabled} onChange={(e) => set("public_reply_enabled", e.target.checked)} />
+            </label>
+            {a.public_reply_enabled && (
+              <ReplyPills replies={a.public_replies} draft={replyDraft} onDraft={(v) => { setReplyDraft(v); changed(); }} onChange={(v) => set("public_replies", v)} />
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* ---------------- resource */}
+      <section className="card space-y-5 p-5 md:p-7">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
+          <h2 className="card-title">2. How they get it</h2>
+          <Segmented label="How do they get it?" value={delivery} onChange={switchDelivery} options={[{ id: "direct", label: "Straight in the DM" }, { id: "email", label: "Ask for their email first" }]} />
+        </div>
+        {/* Direct: the link lives in the button (part 3). Email: the DM and the email share it, so it is asked here. */}
+        {(delivery === "email" || usesName) && <div className="grid gap-4 md:grid-cols-2">
+          {delivery === "email" && (
+            <div>
+              <label className="label" htmlFor="res-url">File or link they get, in the DM and in the email</label>
+              <LibraryLink id="res-url" className="input" value={a.resource_url || ""} placeholder="https://…" items={items} onItem={(i) => setItems((l) => [i, ...l.filter((x) => x.id !== i.id)])} onChange={(v) => set("resource_url", v)} />
+            </div>
+          )}
+          <div>
+            <label className="label" htmlFor="res-name">Name (fills in {"{resource_title}"} in your texts)</label>
+            <input id="res-name" className="input" value={a.resource_title || ""} placeholder="AI agent guide" onChange={(e) => set("resource_title", e.target.value)} />
+          </div>
+          {delivery === "email" && (
+            <>
+              {!emailOn && <p className="rounded-2xl bg-orange/15 px-4 py-3 text-sm md:col-span-2">Email sending isn&apos;t set up yet. Emails are collected and the link arrives in the DM, but no email is sent.</p>}
+              <div {...FILL_AREA} className="max-w-xl space-y-4 md:col-span-2">
+                <div>
+                <label className="label" htmlFor="mail-subject">Email subject</label>
+                <input data-fill id="mail-subject" className="input" value={a.email_subject || ""} onChange={(e) => set("email_subject", e.target.value)} />
+                </div>
+                <div className="space-y-2">
+                <label className="label" htmlFor="mail-body">Email text (empty line = new paragraph, [text](url) = link)</label>
+                <textarea data-fill id="mail-body" className="input textarea-tall" value={a.email_body || ""} onChange={(e) => set("email_body", e.target.value)} />
+                <Variables options={variables(a.steps.length)} />
+                </div>
+              </div>
+            </>
+          )}
+        </div>}
+      </section>
+
+      {/* ---------------- steps */}
+      <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <section className="min-w-0 space-y-5">
+        <h2 className="card-title px-1">3. Conversation flow</h2>
+        {a.steps.map((s, i) => (
+          <div key={i} data-step className="space-y-5">
+          <div className="card p-5 md:p-6">
+            <div className="mb-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-fill text-lg">{STEP_INFO[s.type].icon}</span>
+                  <div className="min-w-0 text-[16px] font-semibold" title={STEP_INFO[s.type].help}>
+                    <span className="mr-1 text-muted">{i + 1}.</span>
+                    {STEP_INFO[s.type].label}
+                  </div>
+              </div>
+              <div className="flex shrink-0 gap-1">
+                <button type="button" aria-label="Move up" className="btn h-9 w-9 !p-0" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+                <button type="button" aria-label="Move down" className="btn h-9 w-9 !p-0" disabled={i === a.steps.length - 1} onClick={() => move(i, 1)}>↓</button>
+                <button type="button" aria-label="Remove step" className="btn-danger h-9 w-9 !p-0" onClick={async (e) => {
+                  const undo = await foldAway(e.currentTarget.closest<HTMLElement>("[data-step]"));
+                  // The next message takes over this element, so the fold ends in the same moment it is removed.
+                  flushSync(() => setA((p) => ({ ...p, steps: p.steps.filter((x) => x !== s) })));
+                  undo();
+                  changed();
+                }}>✕</button>
+              </div>
+            </div>
+            </div>
+            {s.type === "opening_dm" && a.trigger_type !== "comment" && buttonAction(s) === "next" && (
+              <p className="mb-3 rounded-2xl bg-orange/15 px-4 py-3 text-sm">With this trigger the person already messaged you, so this first message is skipped and the next one is sent right away.</p>
+            )}
+            {fields(i)}
+            {i === askFirst && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-orange/15 px-4 py-3 text-sm">
+                <span className="min-w-0 flex-1 basis-60">You may only send newsletters to people who said yes. Ask for permission first.</span>
+                <button type="button" className="btn btn-sm bg-tint/70" onClick={addPermission}>Add the question</button>
+              </div>
+            )}
+            {i === lateCheck && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-orange/15 px-4 py-3 text-sm">
+                <span className="min-w-0 flex-1 basis-60">The link is sent before this check, so everyone gets it.</span>
+                <button type="button" className="btn btn-sm bg-tint/70" onClick={placeFollowCheck}>Check first</button>
+              </div>
+            )}
+            {trouble(i)}
+          </div>
+          <div className="flex items-center justify-center gap-2 text-[13px] font-medium text-muted">
+            {i < a.steps.length - 1 ? <><span aria-hidden>↓</span> {between(s, a.trigger_type, a.steps[i - 1]?.type === "follow_gate")}</> : "End of the conversation"}
+          </div>
+          </div>
+        ))}
+        {linkFirst && a.steps.length === 1 && <p className="text-center text-[13px] text-muted">What you add here is sent once they reply, within 24 hours.</p>}
+        <div className="flex flex-wrap gap-2">
+          {addable.map((t) => (
+            <button key={t} type="button" className="btn btn-sm bg-tint/60" onClick={() => addStep(t)}>
+              + {STEP_INFO[t].icon} {STEP_INFO[t].label}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <ChatPreview a={a} names={Object.fromEntries(items.map((i) => [i.href, i.title]))} />
+      </div>
+
+      {a.id && (
+        <div className="flex justify-center pt-2">
+          <button type="button" className="btn-danger" disabled={pending} onClick={() => setAskDelete(true)}>Delete this automation</button>
+        </div>
+      )}
+
+      </div>
+
+      {/* ---------------- save bar: only there when there is something to save */}
+      <AnimatePresence initial={false}>
+        {(!saved || !a.id || error || justSaved || discarded) && (
+          <motion.div key="save-bar" className="fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+84px)] z-30 mx-auto flex max-w-2xl flex-wrap items-center gap-2 rounded-[24px] bg-tint/90 p-2 pl-4 shadow-[0_12px_40px_rgba(0,0,0,0.14)] ring-1 ring-ink/5 backdrop-blur-xl md:bottom-[92px]" initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 24 }} transition={spring}>
+            {error ? <span role="alert" className="basis-full text-sm text-red md:flex-1 md:basis-auto">{error}</span> : (
+              <span role="status" className="flex min-h-10 min-w-0 flex-1 items-center gap-2 text-sm text-muted">
+                {pending ? <><span className="spinner" /> Saving…</> : saved && discarded ? <span className="font-medium text-ink">Changes discarded</span> : saved && a.id ? <span className="flex items-center gap-1.5"><DrawnCheck /> All saved</span> : <><i className="h-2 w-2 shrink-0 rounded-full bg-orange" /><span className="whitespace-nowrap font-medium text-ink">Not saved yet</span></>}
+              </span>
+            )}
+            {!saved && <button type="button" className="btn" disabled={pending} onClick={discard}>Discard changes</button>}
+            {saved && discarded && <button type="button" className="btn" disabled={pending} onClick={undoDiscard}>Undo</button>}
+            {(!saved || !a.id) && (
+              // On a phone two save buttons get a line of their own.
+              <span className={`flex gap-2 ${a.active ? "" : "basis-full pr-2 [&>button]:flex-1 md:basis-auto md:pr-0 md:[&>button]:flex-none"}`}>
+                <button type="button" className={`btn-save ${saved ? "" : "save-glow"}`} disabled={pending} onClick={() => save()}>Save</button>
+                {!a.active && <button type="button" className="btn-primary" disabled={pending} onClick={() => save(true)}>Save & turn on</button>}
+              </span>
+            )}
+            {error && saved && a.id && <button type="button" className="btn" onClick={() => setError(null)}>OK</button>}
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <Popup open={!!guard.exit} onCancel={guard.stay} title="Save your changes?" text="You changed this automation but haven't saved it yet. If you leave now, your changes are lost.">
+        <button type="button" autoFocus className="btn-save" disabled={pending} onClick={() => save(undefined, () => guard.exit && guard.leave(guard.exit))}>
+          {pending ? <><span className="spinner" /> Saving…</> : "Save and leave"}
+        </button>
+        <button type="button" className="btn-danger" disabled={pending} onClick={() => guard.exit && guard.leave(guard.exit)}>Leave without saving</button>
+        <button type="button" className="btn" disabled={pending} onClick={guard.stay}>Keep editing</button>
+      </Popup>
+      {a.id && <RemovePopup id={a.id} name={initial.name} live={a.active} open={askDelete} onClose={() => setAskDelete(false)} onGone={() => { router.replace("/automations"); router.refresh(); }} />}
+    </div>
+  );
+}

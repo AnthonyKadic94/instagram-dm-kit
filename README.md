@@ -7,7 +7,11 @@ Your own Instagram DM app: someone comments a word on your reel, and your app se
 1. Unzip the download and put the folder in **Documents**.
 2. Open **START-HERE.pdf** and follow the steps.
 
-These links always give you the newest version.
+These links always give you the newest version. The code is in the folder [app](app), so you can see what is in it and what changes.
+
+## Updates
+
+Your app tells you when there is a new version. It never installs one by itself: Claude checks it, explains what changes and asks you first.
 
 ## How it connects to Instagram
 

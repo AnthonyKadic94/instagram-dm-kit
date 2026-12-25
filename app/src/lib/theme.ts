@@ -1,0 +1,16 @@
+import "server-only";
+import { cookies } from "next/headers";
+
+export type Theme = "light" | "dark";
+export const THEME_COOKIE = "theme";
+export const HIDE_COOKIE = "hide";
+/** Colour of the browser bar and the iPhone status bar area. */
+export const THEME_COLOR: Record<Theme, string> = { light: "#e4eed6", dark: "#111210" };
+
+/** Settings > Hide sensitive data, for this device. Read on the server, so nothing is visible for a moment first. */
+export const getHide = async () => (await cookies()).get(HIDE_COOKIE)?.value === "1";
+
+/** The theme chosen on this device (Settings > Appearance). Read on the server, so a page never opens in the wrong colours first. */
+export async function getTheme(): Promise<Theme> {
+  return (await cookies()).get(THEME_COOKIE)?.value === "dark" ? "dark" : "light";
+}

@@ -1,0 +1,281 @@
+import "server-only";
+import { db } from "./supabase/admin";
+import * as ig from "./instagram";
+import { appUrl, sendResourceEmail } from "./email";
+import { fill } from "./variables";
+import { checkFollow, claimAdvance, loadRun, logMessage, pb, track, vars, wait } from "./engine-data";
+import { fitBytes, profileUrl, sendButtons, sendFollowGate, sendText, stepLink } from "./engine-send";
+import { PLAIN_TEXT_MAX, buttonAction, buttonLink, type Contact, type Run, type Step } from "./types";
+
+/* Runs a conversation step by step, and tries again when something went wrong. */
+
+export async function executeRun(runId: string): Promise<void> {
+  for (let guard = 0; guard < 25; guard++) {
+    const loaded = await loadRun(runId);
+    if (!loaded) return;
+    const { run, automation } = loaded;
+    let { contact } = loaded;
+    if (!["active"].includes(run.status)) return;
+
+    const step: Step | undefined = automation.steps[run.step_index];
+    if (!step) {
+      await db().from("runs").update({ status: "completed", completed_at: new Date().toISOString(), waiting_for: null }).eq("id", run.id);
+      await track("run_completed", { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id });
+      return;
+    }
+    const v = vars(contact, automation);
+    const meta = { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id };
+
+    try {
+      switch (step.type) {
+        case "opening_dm": {
+          if (buttonAction(step) === "next" && !run.comment_id) { // they wrote to us first, so "tap to continue" isn't needed
+            if (!run.data?.opened) await track("opened", meta);
+            await claimAdvance(run, { data: { ...run.data, opened: true } });
+            continue;
+          }
+          const usePrivateReply = !!run.comment_id && !run.data?.opened;
+          const opensLink = buttonAction(step) === "link" && !!buttonLink(step, automation);
+          const recipient: ig.Recipient = usePrivateReply ? { comment_id: run.comment_id! } : { id: contact.igsid };
+          const text = fill(step.text, v);
+          if (buttonAction(step) === "none") {
+            if (usePrivateReply) {
+              const r = await ig.sendText(recipient, fitBytes(text, PLAIN_TEXT_MAX));
+              await logMessage(contact.id, "out", text, undefined, r.message_id);
+            } else await sendText(contact, fitBytes(text, PLAIN_TEXT_MAX));
+            await track("dm_sent", meta);
+            if (usePrivateReply && run.step_index < automation.steps.length - 1) {
+              await wait(run, "open"); // no button to tap: the next step goes out once they reply
+              return;
+            }
+            await claimAdvance(run);
+            continue;
+          }
+          if (opensLink) {
+            const url = stepLink(run);
+            try {
+              await sendButtons(contact, text, [{ type: "web_url", title: step.button_label, url }], recipient);
+            } catch (e) {
+              if (!usePrivateReply || ig.isUnreachable(e)) throw e;
+              // Fallback: plain private reply with the link in the text (kept whole; the text is shortened if needed)
+              const tail = `\n\n${step.button_label}: ${url}`;
+              const body = fitBytes(text, PLAIN_TEXT_MAX - Buffer.byteLength(tail)) + tail;
+              await ig.sendText(recipient, body);
+              await logMessage(contact.id, "out", body);
+              await track("error", { ...meta, meta: { where: "opening_dm_template", message: String(e), recovered: true } });
+            }
+            await track("dm_sent", meta);
+            await track("resource_delivered", meta);
+            if (usePrivateReply && run.step_index < automation.steps.length - 1) {
+              await wait(run, "open"); // opening a link is no reply for Instagram: the next step goes out once they write back
+              return;
+            }
+            if (usePrivateReply) {
+              await db().from("runs").update({ status: "completed", completed_at: new Date().toISOString(), waiting_for: null }).eq("id", run.id);
+              await track("run_completed", meta);
+              return;
+            }
+            await claimAdvance(run);
+            continue;
+          }
+          try {
+            await sendButtons(contact, text, [{ type: "postback", title: step.button_label, payload: pb(run.id, "OPEN") }], recipient);
+          } catch (e) {
+            if (!usePrivateReply || ig.isUnreachable(e)) throw e;
+            // Fallback: plain private reply, any reply from them opens the chat
+            const fallback = `${text}\n\nJust reply "yes" here and I'll send it 👇`;
+            await ig.sendText(recipient, fallback);
+            await logMessage(contact.id, "out", fallback);
+            await track("error", { ...meta, meta: { where: "opening_dm_template", message: String(e), recovered: true } });
+          }
+          await track("dm_sent", meta);
+          await wait(run, "open");
+          return;
+        }
+
+        case "follow_gate": {
+          const follows = await checkFollow(contact);
+          if (follows === true) {
+            await track("follow_confirmed", { ...meta, meta: { already: true } });
+            await claimAdvance(run);
+            continue;
+          }
+          // As the first step after a comment this is the one DM Instagram allows, so it goes out as the answer to that comment.
+          if (run.comment_id && !run.data?.opened) {
+            const recipient = { comment_id: run.comment_id };
+            try {
+              await sendFollowGate(loaded, step.text, recipient);
+            } catch (e) {
+              if (ig.isUnreachable(e)) throw e;
+              // Fallback: plain private reply, any reply from them checks again
+              const tail = `\n\n${await profileUrl()}\n\nDone? Reply "yes" here 👇`;
+              const body = fitBytes(fill(step.text, v), PLAIN_TEXT_MAX - Buffer.byteLength(tail)) + tail;
+              const r = await ig.sendText(recipient, body);
+              await logMessage(contact.id, "out", body, undefined, r.message_id);
+              await track("error", { ...meta, meta: { where: "follow_gate_template", message: String(e), recovered: true } });
+            }
+            await track("dm_sent", meta);
+          } else await sendFollowGate(loaded, step.text);
+          await track("follow_gate_shown", meta);
+          await wait(run, "follow");
+          return;
+        }
+
+        case "ask_email": {
+          if (contact.email || run.data?.no_email) {
+            await claimAdvance(run); // already known, or they said "maybe later": don't ask
+            continue;
+          }
+          const text = fill(step.text, v);
+          if (step.allow_skip) {
+            await ig.sendQuickReplies({ id: contact.igsid }, text, [{ title: step.skip_label, payload: pb(run.id, "SKIP_EMAIL") }]);
+            await logMessage(contact.id, "out", text);
+          } else {
+            await sendText(contact, text);
+          }
+          await wait(run, "email");
+          return;
+        }
+
+        case "deliver": {
+          const link = `${appUrl()}/r/${run.id}`;
+          if (automation.resource_url) {
+            await sendButtons(contact, fill(step.text, v), [{ type: "web_url", title: step.button_label, url: link }]);
+          } else {
+            await sendText(contact, fill(step.text, v));
+          }
+          await track("resource_delivered", meta);
+          if (step.send_email && contact.email && !run.data?.no_email) {
+            try {
+              const r = await sendResourceEmail({
+                contactId: contact.id,
+                to: contact.email,
+                subject: fill(automation.email_subject || `Here's ${automation.resource_title || "your resource"}`, v),
+                body: fill(automation.email_body || `Hey {first_name},\n\nAs promised, here's {resource_title}. Enjoy!`, v),
+                resourceUrl: automation.resource_url ? link : null,
+                resourceTitle: automation.resource_title,
+              });
+              if (!("skipped" in r)) await track("email_sent", meta);
+            } catch (e) {
+              await track("error", { ...meta, meta: { where: "resource_email", message: String(e) } });
+            }
+          }
+          await claimAdvance(run);
+          continue;
+        }
+
+        case "newsletter_optin": {
+          const emailLater = automation.steps.slice(run.step_index + 1).some((s) => s.type === "ask_email");
+          if ((!contact.email && !emailLater) || contact.newsletter_status === "subscribed" || contact.newsletter_status === "pending") {
+            await claimAdvance(run);
+            continue;
+          }
+          await sendButtons(contact, fill(step.text, v), [
+            { type: "postback", title: step.yes_label, payload: pb(run.id, "NL_YES") },
+            { type: "postback", title: step.no_label, payload: pb(run.id, "NL_NO") },
+          ]);
+          await wait(run, "newsletter");
+          return;
+        }
+
+        case "message": {
+          const text = fill(step.text, v);
+          const action = buttonAction(step);
+          if (action === "next" && run.step_index < automation.steps.length - 1) {
+            await sendButtons(contact, text, [{ type: "postback", title: step.link_label || "Next", payload: pb(run.id, "NEXT") }]);
+            await wait(run, "next");
+            return;
+          }
+          if (action === "link" && buttonLink(step, automation)) await sendButtons(contact, text, [{ type: "web_url", title: step.link_label || "Open", url: stepLink(run) }]);
+          else await sendText(contact, text);
+          await claimAdvance(run);
+          continue;
+        }
+
+        case "tag": {
+          const tags = Array.from(new Set([...(contact.tags || []), step.tag]));
+          const { data } = await db().from("contacts").update({ tags }).eq("id", contact.id).select("*").single();
+          if (data) contact = data as Contact;
+          await claimAdvance(run);
+          continue;
+        }
+
+        case "delay": {
+          if (step.seconds <= 8) {
+            await new Promise((r) => setTimeout(r, step.seconds * 1000));
+            await claimAdvance(run);
+            continue;
+          }
+          // longer delays are resumed by /api/cron
+          await db()
+            .from("runs")
+            .update({ status: "waiting", waiting_for: "delay", resume_at: new Date(Date.now() + step.seconds * 1000).toISOString() })
+            .eq("id", run.id);
+          return;
+        }
+      }
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      if (ig.isTemporary(e) && (await tryLater(run, message))) return;
+      await db().from("runs").update({ status: "failed", error: message, updated_at: new Date().toISOString() }).eq("id", run.id);
+      await track("error", { ...meta, meta: { where: step.type, message } });
+      return;
+    }
+  }
+}
+
+// Minutes until the same step is tried again after a temporary problem. After the last one the conversation has failed.
+const RETRY_AFTER = [2, 5, 15, 60, 180];
+const CUT_OFF_AFTER = 3 * 60_000; // longer than a function can run (60 seconds)
+
+/** Puts the current step back in line. False when it was tried often enough. */
+async function tryLater(run: Run, error: string, now = false): Promise<boolean> {
+  const before = run.data?.retry as { step: number; count: number } | undefined;
+  const count = before?.step === run.step_index ? before.count : 0;
+  if (count >= RETRY_AFTER.length) return false;
+  const wait = now ? 0 : RETRY_AFTER[count] * 60_000;
+  await db()
+    .from("runs")
+    .update({ status: "waiting", waiting_for: "retry", resume_at: new Date(Date.now() + wait).toISOString(), error, updated_at: new Date().toISOString(), data: { ...run.data, retry: { step: run.step_index, count: count + 1 } } })
+    .eq("id", run.id)
+    .eq("status", "active")
+    .eq("step_index", run.step_index);
+  return true;
+}
+
+/** Conversations that stopped halfway because the app was cut off. Only recent ones: nobody wants a DM days later. */
+async function rescueCutOff() {
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+  const { data } = await db().from("runs").select("*").eq("status", "active").lt("updated_at", ago(CUT_OFF_AFTER)).gte("updated_at", ago(24 * 3600_000)).limit(50);
+  for (const r of (data || []) as Run[]) {
+    const error = "The app was cut off.";
+    if (await tryLater(r, error, true)) continue;
+    await db().from("runs").update({ status: "failed", error }).eq("id", r.id).eq("status", "active");
+    await track("error", { automation_id: r.automation_id, contact_id: r.contact_id, run_id: r.id, meta: { where: "cut_off", message: error } });
+  }
+}
+
+/** Called by cron: try again what went wrong, resume delays, expire stale runs. */
+export async function resumeDueRuns() {
+  await rescueCutOff();
+  const now = new Date().toISOString();
+  const { data: again } = await db().from("runs").select("*").eq("status", "waiting").eq("waiting_for", "retry").lte("resume_at", now).limit(50);
+  for (const r of (again || []) as Run[]) {
+    const { data: mine } = await db()
+      .from("runs")
+      .update({ status: "active", waiting_for: null, resume_at: null, error: null, updated_at: now })
+      .eq("id", r.id)
+      .eq("status", "waiting")
+      .eq("waiting_for", "retry")
+      .select("id");
+    if (mine?.length) await executeRun(r.id);
+  }
+  const { data: due } = await db().from("runs").select("*").eq("status", "waiting").eq("waiting_for", "delay").lte("resume_at", now).limit(50);
+  for (const r of (due || []) as Run[]) {
+    if (await claimAdvance(r, { resume_at: null })) await executeRun(r.id);
+  }
+  // Instagram only allows replies within 24h of the person's last message.
+  const cutoff = new Date(Date.now() - 24 * 3600_000).toISOString();
+  await db().from("runs").update({ status: "expired" }).eq("status", "waiting").neq("waiting_for", "delay").lt("updated_at", cutoff);
+  return (due?.length || 0) + (again?.length || 0);
+}

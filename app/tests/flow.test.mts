@@ -1,0 +1,451 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+/* End-to-end simulation of the comment → follow → email → deliver → newsletter flow with a fake DB and a mocked Instagram API. */
+import assert from "node:assert/strict";
+import { tables } from "./fake-db";
+import { dedupeKey, processPayload } from "../src/lib/engine";
+import { automationPatch, automationSchema, defaultSteps, directSteps, flowProblems, missingPermission, startsRight, type Step } from "../src/lib/types";
+import { matchesKeyword } from "../src/lib/keywords";
+import { cleanWait, savedWait, saveWait, waitHours } from "../src/lib/wait";
+import { db } from "./fake-db";
+import { instagramLink, sharedItems, textParts } from "../src/lib/shared";
+
+process.env.APP_URL = "https://app.test";
+// How automations were saved before: email first, the newsletter question last. They must keep working.
+const olderSteps: Step[] = [
+  ...defaultSteps().slice(0, 2),
+  { type: "ask_email", text: "What's your best email?", invalid_text: "That doesn't look like a valid email.", confirm_text: "Got it, thanks! 🙌", allow_skip: false, skip_label: "Skip" },
+  { type: "deliver", text: "Here you go 👇 I've also sent it to {email}.", button_label: "Open it", send_email: true },
+  { type: "newsletter_optin", text: "Want my newsletter?", yes_label: "Yes please", no_label: "No thanks", yes_reply: "Amazing! Check your inbox 📬", no_reply: "No worries!" },
+];
+let follows: boolean | undefined = false;
+let rejectTemplates = false;
+const hosts = new Set<string>();
+const calls: { method: string; path: string; body: any }[] = [];
+globalThis.fetch = (async (input: any, init: any = {}) => {
+  const url = new URL(String(input));
+  hosts.add(url.host);
+  const body = init.body ? JSON.parse(init.body) : undefined;
+  calls.push({ method: init.method || "GET", path: url.pathname.replace(/^\/v[\d.]+/, ""), body });
+  if (rejectTemplates && body?.message?.attachment) return new Response(JSON.stringify({ error: { message: "template rejected", code: 100 } }), { status: 400 });
+  if (url.pathname.endsWith("/messages")) return new Response(JSON.stringify({ message_id: `mid${calls.length}` }));
+  if (url.pathname.endsWith("/replies")) return new Response(JSON.stringify({ id: "r1" }));
+  if (url.pathname.endsWith("/USER1")) return new Response(JSON.stringify({ id: "USER1", username: "fan", name: "Jamie Fan", is_user_follow_business: follows }));
+  return new Response(JSON.stringify({ error: { message: "unexpected " + url.pathname } }), { status: 400 });
+}) as typeof fetch;
+
+tables.settings = [{ id: 1, ig_user_id: "BIZ", ig_username: "mybiz", access_token: "tok", global_pause: false, default_reply: null }];
+tables.automations = [{
+  id: "a1", name: "Agent reel", active: true, trigger_type: "comment", keywords: ["agent", "workflow"], match_mode: "contains",
+  media_id: "M1", public_reply_enabled: true, public_replies: ["Check your DMs!"], steps: olderSteps,
+  resource_title: "the Agent Skill", resource_url: "https://drive.google.com/x", email_subject: "s", email_body: "b", cooldown_hours: 24,
+}];
+
+const comment = (id: string, text: string, from = "USER1", media = "M1") => ({ object: "instagram", entry: [{ id: "BIZ", changes: [{ field: "comments", value: { id, text, from: { id: from, username: "fan" }, media: { id: media } } }] }] });
+const dm = (m: any) => ({ object: "instagram", entry: [{ id: "BIZ", messaging: [{ sender: { id: "USER1" }, recipient: { id: "BIZ" }, ...m }] }] });
+const postbackFor = (action: string) => {
+  const run = tables.runs.at(-1)!;
+  return dm({ postback: { mid: `pb-${action}-${Math.random()}`, title: action, payload: `RUN:${run.id}:${action}` } });
+};
+const last = () => calls.at(-1)!;
+const sends = () => calls.filter((c) => c.path.endsWith("/messages"));
+
+// keywords
+assert.ok(matchesKeyword("AGENT!!! 🔥", ["agent"]));
+assert.ok(matchesKeyword("send me the workflow please", ["workflow"]));
+assert.ok(!matchesKeyword("agents", ["agent"]), "whole word only");
+assert.ok(!matchesKeyword("reagent", ["agent"]));
+
+// 1. non-matching comment and comment on another post: nothing sent
+await processPayload(comment("c0", "nice video"));
+await processPayload(comment("c0b", "agent", "USER1", "OTHER"));
+assert.equal(calls.length, 0);
+
+// 2. own comment ignored
+await processPayload(comment("c0c", "agent", "BIZ"));
+assert.equal(calls.length, 0);
+
+// 3. matching comment → public reply + private reply with button
+await processPayload(comment("c1", "Agent please!"));
+assert.equal(calls[0].path, "/c1/replies");
+assert.deepEqual(calls[1].body.recipient, { comment_id: "c1" });
+assert.equal(calls[1].body.message.attachment.payload.buttons[0].type, "postback");
+assert.match(calls[1].body.message.attachment.payload.text, /Hey fan/);
+let run = tables.runs.at(-1)!;
+assert.equal(run.status, "waiting"); assert.equal(run.waiting_for, "open");
+
+// 4. same person comments again within cooldown → ignored
+const before = calls.length;
+await processPayload(comment("c2", "agent"));
+assert.equal(calls.length, before);
+
+// 5. taps button → profile fetched, not following → follow gate with profile link + recheck
+await processPayload(postbackFor("OPEN"));
+const gate = last();
+assert.deepEqual(gate.body.recipient, { id: "USER1" });
+const btns = gate.body.message.attachment.payload.buttons;
+assert.equal(btns[0].url, "https://www.instagram.com/mybiz");
+assert.match(btns[1].payload, /:FOLLOWED$/);
+assert.equal(tables.runs.at(-1)!.waiting_for, "follow");
+
+// 6. taps "I'm following" without following → still-not-following message
+await processPayload(postbackFor("FOLLOWED"));
+assert.match(last().body.message.attachment.payload.text, /can't see your follow/);
+
+// 6b. nobody gets through without following: not after many taps, not by chatting, not when Instagram doesn't answer
+for (let i = 0; i < 5; i++) await processPayload(postbackFor("FOLLOWED"));
+follows = undefined;
+await processPayload(postbackFor("FOLLOWED"));
+follows = false;
+assert.match(last().body.message.attachment.payload.text, /can't see your follow/);
+const asked = sends().length;
+await processPayload(dm({ message: { mid: "m0", text: "where is it?" } }));
+assert.equal(sends().length, asked, "someone who chats isn't asked again and again");
+assert.deepEqual([tables.runs.at(-1)!.waiting_for, tables.runs.at(-1)!.step_index, tables.runs.at(-1)!.status], ["follow", 1, "waiting"]);
+// days later the button still works, and still checks
+tables.runs.at(-1)!.status = "expired";
+await processPayload(postbackFor("FOLLOWED"));
+assert.equal(tables.runs.at(-1)!.status, "waiting");
+tables.runs.at(-1)!.status = "expired";
+
+// 7. follows, taps again → asks for email
+follows = true;
+await processPayload(postbackFor("FOLLOWED"));
+assert.match(last().body.message.text, /best email/);
+assert.equal(tables.runs.at(-1)!.waiting_for, "email");
+assert.equal(tables.contacts[0].is_follower, true);
+
+// 8. invalid email → re-ask
+await processPayload(dm({ message: { mid: "m1", text: "my email is jamie at gmail" } }));
+assert.match(last().body.message.text, /valid email/);
+
+// 9. valid email → confirm, deliver (tracked link), newsletter question
+const n = sends().length;
+await processPayload(dm({ message: { mid: "m2", text: "Sure: Jamie@Example.com" } }));
+const newSends = sends().slice(n);
+assert.equal(tables.contacts[0].email, "jamie@example.com");
+assert.match(newSends[0].body.message.text, /Got it/);
+const deliver = newSends[1].body.message.attachment.payload;
+assert.equal(deliver.buttons[0].url, `https://app.test/r/${tables.runs.at(-1)!.id}`);
+assert.match(deliver.text, /jamie@example.com/);
+assert.deepEqual(newSends[2].body.message.attachment.payload.buttons.map((b: any) => b.title), ["Yes please", "No thanks"]);
+assert.equal(tables.runs.at(-1)!.waiting_for, "newsletter");
+
+// 10. duplicate webhook delivery of the same button tap does nothing (stale)
+const c2 = calls.length;
+await processPayload(postbackFor("FOLLOWED"));
+assert.equal(calls.length, c2);
+
+// 11. yes to emails (typed) → permission + wording stored, run completed
+await processPayload(dm({ message: { mid: "m3", text: "yes!" } }));
+assert.equal(tables.contacts[0].newsletter_status, "subscribed");
+assert.ok(tables.contacts[0].newsletter_consent_at);
+assert.equal(tables.runs.at(-1)!.status, "completed");
+assert.match(last().body.message.text, /Check your inbox/);
+
+// events funnel
+const types = tables.events.map((e) => e.type);
+for (const t of ["comment_received", "keyword_matched", "public_reply_sent", "dm_sent", "opened", "follow_gate_shown", "follow_confirmed", "email_collected", "resource_delivered", "newsletter_optin", "run_completed"]) assert.ok(types.includes(t), `missing event ${t}`);
+assert.ok(!types.includes("error"), "unexpected error event: " + JSON.stringify(tables.events.filter((e) => e.type === "error")));
+
+// 12. DM keyword trigger skips the opening button, and an already-known email isn't asked again
+tables.automations.push({ ...tables.automations[0], id: "a2", trigger_type: "dm_keyword", keywords: ["guide"], media_id: null });
+const n2 = sends().length;
+await processPayload(dm({ message: { mid: "m4", text: "guide" } }));
+const s2 = sends().slice(n2);
+assert.equal(s2.length, 1, "follow ok + email known + already pending → only the deliver message");
+assert.ok(s2[0].body.message.attachment.payload.buttons[0].url.startsWith("https://app.test/r/"));
+assert.equal(tables.runs.at(-1)!.status, "completed");
+
+// 13. Unified Login payload: the comment id arrives as `comment_id`
+const n3 = calls.length;
+await processPayload({ object: "instagram", entry: [{ id: "BIZ", changes: [{ field: "comments", value: { comment_id: "c9", text: "agent", from: { id: "USER2", username: "fan2" }, media: { id: "AD1", original_media_id: "M1" } } }] }] });
+assert.equal(calls[n3].path, "/c9/replies");
+assert.deepEqual(calls[n3 + 1].body.recipient, { comment_id: "c9" });
+assert.equal(dedupeKey({ entry: [{ id: "BIZ", changes: [{ field: "comments", value: { comment_id: "c9" } }] }] }), "c:c9");
+assert.ok(hosts.size === 1 && hosts.has("graph.facebook.com"), "Unified Login only works on graph.facebook.com");
+
+// 14. direct flow: one private reply whose button opens the link; nothing else is sent and the run is done
+const base = tables.automations[0];
+tables.automations = [{ ...base, id: "a3", media_id: "M3", steps: directSteps(), resource_url: "https://maps.example/x" }];
+let k = sends().length;
+await processPayload(comment("c14", "agent", "USER3", "M3"));
+let sent = sends().slice(k);
+assert.equal(sent.length, 1);
+assert.deepEqual(sent[0].body.recipient, { comment_id: "c14" });
+run = tables.runs.at(-1)!;
+assert.deepEqual(sent[0].body.message.attachment.payload.buttons[0], { type: "web_url", title: "Open it", url: `https://app.test/r/${run.id}?s=0` });
+assert.equal(run.status, "completed");
+
+// 15. the click redirects to the link; first click counts as opened, robots don't count
+const { GET } = await import("../src/app/r/[id]/route");
+const click = (ua: string) => GET(new Request(`https://app.test/r/${run.id}?s=0`, { headers: { "user-agent": ua } }), { params: Promise.resolve({ id: run.id }) } as any);
+const count = (t: string) => tables.events.filter((e) => e.type === t && e.run_id === run.id).length;
+await click("facebookexternalhit/1.1");
+assert.equal(count("link_clicked"), 0);
+assert.equal((await click("iPhone")).headers.get("location"), "https://maps.example/x");
+await click("iPhone");
+assert.equal(count("link_clicked"), 2); assert.equal(count("opened"), 1);
+
+// 16. Instagram refuses the button in a private reply → plain text that still contains the whole link, within 1000 bytes
+rejectTemplates = true;
+tables.automations[0].steps = [{ ...directSteps()[0], text: "🏔️ long text ".repeat(100) }];
+await processPayload(comment("c16", "agent", "USER4", "M3"));
+rejectTemplates = false;
+run = tables.runs.at(-1)!;
+assert.ok(last().body.message.text.endsWith(`Open it: https://app.test/r/${run.id}?s=0`));
+assert.ok(Buffer.byteLength(last().body.message.text) <= 1000);
+assert.equal(run.status, "completed");
+
+// 17. message buttons: "next" waits for the tap, "link" opens its own link and the flow goes on
+tables.automations[0].steps = [
+  { type: "opening_dm", text: "hi", button_label: "Go", button_action: "next" },
+  { type: "message", text: "one", button_action: "next", link_label: "More" },
+  { type: "message", text: "two", button_action: "link", link_label: "Site", link_url: "https://own.example" },
+  { type: "message", text: "three", button_action: "none" },
+];
+tables.contacts.find((c) => c.igsid === "USER1")!.custom = {};
+await processPayload(comment("c17", "agent", "USER1", "M3"));
+await processPayload(postbackFor("OPEN"));
+assert.equal(last().body.message.attachment.payload.buttons[0].title, "More");
+assert.equal(tables.runs.at(-1)!.waiting_for, "next");
+k = sends().length;
+const tap = postbackFor("NEXT");
+await processPayload(tap); await processPayload(tap); // a double tap sends once
+sent = sends().slice(k);
+assert.equal(sent.length, 2);
+assert.ok(sent[0].body.message.attachment.payload.buttons[0].url.endsWith("?s=2"));
+assert.equal(sent[1].body.message.text, "three");
+assert.equal(tables.runs.at(-1)!.status, "completed");
+
+// 18. DM keyword + direct flow: the link message must not be skipped
+tables.automations = [{ ...base, id: "a4", trigger_type: "dm_keyword", keywords: ["pins"], media_id: null, steps: directSteps() }];
+k = sends().length;
+await processPayload(dm({ message: { mid: "m18", text: "pins" } }));
+assert.equal(sends().length, k + 1);
+assert.equal(last().body.message.attachment.payload.buttons[0].type, "web_url");
+assert.equal(tables.runs.at(-1)!.status, "completed");
+
+// 18b. opening DM without a button: plain private reply, the next step follows once they answer
+tables.automations = [{ ...base, id: "a5", media_id: "M5", public_reply_enabled: false, steps: [{ type: "opening_dm", text: "Where are you going?", button_label: "", button_action: "none" }, { type: "message", text: "Nice!" }] }];
+k = sends().length;
+await processPayload(comment("c18", "agent", "USER1", "M5"));
+assert.equal(sends().length, k + 1);
+assert.deepEqual(last().body, { recipient: { comment_id: "c18" }, message: { text: "Where are you going?" } });
+assert.equal(tables.runs.at(-1)!.status, "waiting");
+await processPayload(dm({ message: { mid: "m18b", text: "Italy" } }));
+assert.equal(last().body.message.text, "Nice!");
+assert.equal(tables.runs.at(-1)!.status, "completed");
+
+// 18c. one automation on several posts: runs on each of them, not on others, and beats "any post"
+tables.automations = [
+  { ...base, id: "a6", media_id: null, public_reply_enabled: false, steps: directSteps() },
+  { ...base, id: "a7", media_id: "M6,M7", public_reply_enabled: false, cooldown_hours: 0, steps: directSteps() },
+];
+for (const [cid, post, expected] of [["c19", "M6", "a7"], ["c20", "M7", "a7"], ["c21", "M", "a6"]]) {
+  await processPayload(comment(cid, "agent", `P-${cid}`, post));
+  assert.equal(tables.runs.at(-1)!.comment_id, cid);
+  assert.equal(tables.runs.at(-1)!.automation_id, expected);
+  assert.equal(tables.runs.at(-1)!.media_id, post);
+}
+
+// 19. problems are reported before going live
+const flow = (steps: any[], resource_url: string | null = "https://x.y") => flowProblems({ trigger_type: "comment", steps, resource_url }).length;
+const direct = directSteps()[0];
+assert.equal(flow([direct]), 0);
+assert.equal(flow(defaultSteps()), 0);
+assert.equal(flow([direct], null), 1, "link missing");
+assert.equal(flow([direct, { type: "message", text: "x" }]), 0, "sent once they reply");
+assert.equal(flow([{ ...direct, text: "x".repeat(641) }]), 1, "too long");
+assert.equal(flow([{ ...direct, button_action: "next" }]), 1, "nothing after next");
+assert.equal(flow([{ ...direct, button_action: "none", button_label: "", text: "x".repeat(900) }], null), 0, "without a button longer text is fine");
+
+// 19b. the first DM opens a link: more can follow, but only after they write back
+{
+  tables.automations = [{ ...base, id: "l1", media_id: "ML", public_reply_enabled: false, cooldown_hours: 0, resource_url: "https://x.y", steps: [direct, { type: "message", text: "Did it help?", button_action: "none" }] }];
+  await processPayload(comment("l-1", "agent", "USER1", "ML"));
+  const run = () => tables.runs.find((r) => r.comment_id === "l-1")!;
+  assert.equal(run().status, "waiting");
+  const sent = sends().length;
+  run().data = { opened: true }; // they tapped the link (see /r/[id]), which is no reply
+  assert.equal(sends().length, sent, "nothing goes out by itself");
+  const opened = tables.events.filter((e) => e.type === "opened").length;
+  await processPayload(dm({ message: { mid: "l-reply", text: "thanks!" } }) as any);
+  assert.equal(sends().length, sent + 1);
+  assert.equal(last().body.message.text, "Did it help?");
+  assert.equal(run().status, "completed");
+  assert.equal(tables.events.filter((e) => e.type === "opened").length, opened, "the tap isn't counted twice");
+}
+
+// 20. permission first, then the email (the default flow)
+{
+  const person = (over: object) => { tables.contacts.find((c) => c.igsid === "USER1")!.custom = {}; Object.assign(tables.contacts.find((c) => c.igsid === "USER1")!, { email: null, newsletter_status: "none", newsletter_consent_at: null, newsletter_consent_text: null, ...over }); };
+  const who = () => tables.contacts.find((c) => c.igsid === "USER1")!;
+  const texts = (from: number) => sends().slice(from).map((c) => c.body.message.text ?? c.body.message.attachment.payload.text);
+  tables.automations = [{ ...base, id: "a8", media_id: "M8", public_reply_enabled: false, cooldown_hours: 0, resource_url: "https://x.y", steps: defaultSteps() }];
+  follows = true;
+  const begin = async (id: string) => { await processPayload(comment(id, "agent", "USER1", "M8")); await processPayload(postbackFor("OPEN")); };
+
+  // yes → consent saved → email → link
+  person({});
+  await begin("p1");
+  const ask = last().body.message.attachment.payload;
+  assert.match(ask.text, /Want me to add you/);
+  assert.deepEqual(ask.buttons.map((b: any) => b.title), ["✅ Yes, I'm in", "⏭️ Maybe later"]);
+  assert.equal(who().newsletter_consent_at, null, "nothing saved before they answer");
+  let from = sends().length;
+  await processPayload(postbackFor("NL_YES"));
+  assert.equal(texts(from).length, 1); assert.match(texts(from)[0], /best email/);
+  assert.equal(who().newsletter_status, "subscribed"); assert.ok(who().newsletter_consent_at); assert.match(who().newsletter_consent_text, /Want me to add you/);
+  from = sends().length;
+  await processPayload(dm({ message: { mid: "p1m", text: "Jamie@Example.com" } }));
+  assert.equal(who().email, "jamie@example.com");
+  assert.equal(texts(from).length, 2); assert.match(texts(from)[0], /Got it/); assert.match(texts(from)[1], /Here you go/);
+  assert.equal(tables.runs.at(-1)!.status, "completed");
+
+  // maybe later (tapped or typed) → never asked for the email, still gets the link
+  for (const how of ["tap", "type"]) {
+    person({});
+    await begin(`p2${how}`);
+    from = sends().length;
+    await processPayload(how === "tap" ? postbackFor("NL_NO") : dm({ message: { mid: "p2m", text: "Maybe later" } }));
+    assert.equal(texts(from).length, 2, how); assert.match(texts(from)[0], /No worries/); assert.match(texts(from)[1], /Here you go/);
+    assert.equal(who().newsletter_status, "none"); assert.equal(who().email, null);
+    assert.equal(tables.runs.at(-1)!.status, "completed");
+  }
+
+  // the email is known already: yes is enough
+  person({ email: "jamie@example.com" });
+  await begin("p3");
+  from = sends().length;
+  await processPayload(postbackFor("NL_YES"));
+  assert.equal(texts(from).length, 2); assert.match(texts(from)[0], /You're in/); assert.match(texts(from)[1], /Here you go/);
+  assert.equal(who().newsletter_status, "subscribed");
+
+  // already a subscriber: no questions at all
+  person({ email: "jamie@example.com", newsletter_status: "subscribed" });
+  from = sends().length;
+  await begin("p4");
+  assert.equal(texts(from).length, 2); assert.match(texts(from)[1], /Here you go/);
+
+  assert.equal(missingPermission(defaultSteps()), -1);
+  assert.equal(missingPermission(olderSteps), -1);
+  assert.equal(missingPermission(olderSteps.slice(0, 4)), 2, "asks for the email without asking permission");
+  assert.equal(missingPermission(directSteps()), -1);
+}
+
+// a plain DM that matches nothing still gets a name and picture for the inbox, once
+{
+  tables.contacts = tables.contacts.filter((c) => c.igsid !== "USER1");
+  const asked = () => calls.filter((c) => c.path === "/USER1").length;
+  const before = asked();
+  await processPayload(dm({ message: { mid: "plain1", text: "hello there" } }) as any);
+  const c = tables.contacts.find((c) => c.igsid === "USER1")!;
+  assert.equal(c.username, "fan", "name is filled in");
+  assert.ok(c.custom.pic_at, "picture was looked up");
+  assert.equal(asked(), before + 1);
+  await processPayload(dm({ message: { mid: "plain2", text: "hello again" } }) as any);
+  assert.equal(asked(), before + 1, "not asked again within a day");
+}
+
+// shared reels, posts and profiles: saved with the message and recognised for the inbox preview
+{
+  const reel = { type: "ig_reel", payload: { url: "https://www.instagram.com/reel/AbC_12-xyz/?igsh=1", title: "Nice reel" } };
+  await processPayload(dm({ message: { mid: "share1", attachments: [reel] } }) as any);
+  const saved = tables.messages.find((m) => m.mid === "share1")!;
+  assert.deepEqual(sharedItems(saved as any), [{ kind: "reel", url: "https://www.instagram.com/reel/AbC_12-xyz/", cover: "https://www.instagram.com/p/AbC_12-xyz/media/?size=m", title: "Nice reel" }]);
+  await processPayload(dm({ message: { mid: "share2", is_unsupported: true } }) as any);
+  const unsupported = tables.messages.find((m) => m.mid === "share2")!;
+  assert.deepEqual(unsupported.payload, { unsupported: true });
+  assert.deepEqual(sharedItems(unsupported as any), []);
+  assert.deepEqual(instagramLink("https://instagram.com/Some.One?igsh=x"), { kind: "profile", url: "https://www.instagram.com/some.one/", username: "some.one" });
+  assert.equal(instagramLink("https://www.instagram.com/someone/p/AbC_12-xyz/")?.kind, "post");
+  for (const no of ["https://www.instagram.com/explore/", "https://instagram.com.evil.test/reel/AbC_12-xyz/", "javascript:alert(1)", "https://www.instagram.com/", null]) assert.equal(instagramLink(no), null, String(no));
+  assert.deepEqual(sharedItems({ text: null, payload: { attachments: [{ type: "image", payload: { url: "javascript:alert(1)" } }] } }), []);
+  assert.deepEqual(sharedItems({ text: null, payload: { attachments: [{ type: "image", payload: { url: "https://lookaside.fbsbx.com/x?a=1" } }] } })[0].kind, "image");
+  assert.deepEqual(textParts("see https://a.test/x. ok"), [{ text: "see " }, { text: "https://a.test/x", href: "https://a.test/x" }, { text: "." }, { text: " ok" }]);
+}
+
+// changing one field (Claude tools) changes only that field
+assert.deepEqual(automationPatch.parse({ name: "B" }), { name: "B" });
+for (const k of Object.keys(automationSchema.shape)) if (k !== "cooldown_hours") assert.ok(k in automationPatch.shape, k);
+
+// one waiting time for all automations, from Settings
+{
+  const store = db() as any;
+  tables.automations = [{ ...base, id: "w1", cooldown_hours: 12, created_at: "2026-01-01" }, { ...base, id: "w2", cooldown_hours: 6, created_at: "2026-01-02" }];
+  assert.equal(await savedWait(store), null, "never chosen: automations keep their own");
+  assert.equal(await waitHours(store), 6, "shows what the newest one uses");
+  assert.equal(await saveWait(store, 48), null);
+  assert.equal(await saveWait(store, 0), null, "0 = no waiting");
+  assert.equal(await savedWait(store), 0);
+  assert.deepEqual(tables.automations.map((a) => a.cooldown_hours), [0, 0], "copied to all of them");
+  assert.equal(tables.events.filter((e) => e.type === "wait_hours").length, 1, "only the newest is kept");
+  tables.automations = [];
+  assert.equal(await waitHours(store), 0, "also without automations");
+  assert.deepEqual([cleanWait("24"), cleanWait(""), cleanWait("-1"), cleanWait("abc"), cleanWait(99999), cleanWait(null)], [24, null, null, null, 8760, null]);
+}
+
+// "+ Follow check" lands on top and changes nothing else
+const { withFollowCheck, lateFollowCheck, newStep } = await import("../src/app/(dashboard)/automations/[id]/steps");
+const kinds = (steps: any[]) => steps.map((s) => s.type).join(" ");
+const topped = withFollowCheck(directSteps());
+assert.equal(kinds(topped), "follow_gate opening_dm");
+assert.deepEqual(topped[1], directSteps()[0], "the first message stays as it was");
+const lateOne = [...directSteps(), { ...newStep("follow_gate"), text: "mine" }] as any[];
+assert.deepEqual([lateFollowCheck(lateOne), lateFollowCheck(topped)], [1, -1]);
+assert.equal((withFollowCheck(lateOne)[0] as any).text, "mine", "the owner's own texts stay");
+assert.deepEqual([topped, directSteps(), [newStep("follow_gate"), newStep("deliver")], [newStep("message")]].map((steps) => startsRight({ trigger_type: "comment", steps })), [true, true, false, false]);
+{
+  const auto = { ...base, id: "a-top", media_id: "MT", steps: topped, resource_url: "https://maps.example/x", cooldown_hours: 0 };
+  tables.automations = [auto];
+  const eventsOf = (id: string) => tables.events.filter((e) => e.run_id === id).map((e) => e.type);
+  // someone new: the check is the one DM after the comment; the link only comes once they follow
+  tables.contacts = [];
+  follows = false;
+  let from = sends().length;
+  await processPayload(comment("top1", "agent", "USER1", "MT"));
+  let out = sends().slice(from);
+  assert.equal(out.length, 1);
+  assert.deepEqual(out[0].body.recipient, { comment_id: "top1" });
+  assert.equal(out[0].body.message.attachment.payload.buttons[1].title, "Send me the link ✅");
+  await processPayload(postbackFor("FOLLOWED"));
+  assert.match(last().body.message.attachment.payload.text, /can't see your follow/);
+  assert.deepEqual(last().body.recipient, { id: "USER1" });
+  follows = true;
+  from = sends().length;
+  await processPayload(postbackFor("FOLLOWED"));
+  out = sends().slice(from);
+  assert.equal(out.length, 1);
+  assert.deepEqual(out[0].body.recipient, { id: "USER1" }, "they answered, so a normal DM");
+  assert.equal(out[0].body.message.attachment.payload.buttons[0].type, "web_url");
+  const done = tables.runs.at(-1)!;
+  assert.equal(done.status, "completed");
+  assert.equal(eventsOf(done.id).filter((t) => t === "opened").length, 1);
+  // a known follower gets the first message right away, as the answer to the comment
+  from = sends().length;
+  await processPayload(comment("top2", "agent", "USER1", "MT"));
+  out = sends().slice(from);
+  assert.deepEqual(out.map((c) => c.body.recipient), [{ comment_id: "top2" }]);
+  assert.equal(out[0].body.message.attachment.payload.buttons[0].type, "web_url");
+  // buttons refused: plain text with the profile, and a reply checks again
+  follows = false;
+  rejectTemplates = true;
+  await processPayload(comment("top3", "agent", "USER1", "MT"));
+  rejectTemplates = false;
+  assert.deepEqual(last().body.recipient, { comment_id: "top3" });
+  assert.match(last().body.message.text, /instagram\.com\/mybiz/);
+  follows = true;
+  await processPayload(dm({ message: { mid: "top-yes", text: "yes" } }));
+  assert.equal(tables.runs.at(-1)!.status, "completed");
+  // started by a DM: after the check the "tap to continue" message is skipped
+  tables.automations = [{ ...auto, id: "a-top-dm", trigger_type: "dm_keyword", media_id: null, keywords: ["pins"], steps: [newStep("follow_gate"), newStep("opening_dm"), newStep("deliver")] }];
+  from = sends().length;
+  await processPayload(dm({ message: { mid: "top-dm", text: "pins" } }));
+  out = sends().slice(from);
+  assert.deepEqual(out.map((c) => c.body.message.attachment.payload.text), ["Here you go 👇"]);
+}
+const check = newStep("follow_gate") as any;
+assert.deepEqual([check.text, check.profile_button_label, check.confirm_button_label, check.still_not_following_text], ["Quick favor! Tap below to follow, then hit the second button for the link.", "Follow my page", "Send me the link ✅", "I can't see your follow yet. Follow first and tap again 🙏"]);
+assert.ok([check.profile_button_label, check.confirm_button_label].every((t) => t.length <= 20), "fits on Instagram's buttons");
+
+console.log(`✅ all flow assertions passed (${calls.length} Instagram API calls simulated)`);

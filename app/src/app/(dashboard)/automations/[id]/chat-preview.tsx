@@ -1,0 +1,179 @@
+"use client";
+
+import { useLayoutEffect, useRef, useState } from "react";
+import john from "./john-doe.jpg";
+import { fill as fillIn, personVars } from "@/lib/variables";
+import { buttonAction, buttonLink, textLimit, textSize, type Automation, type Step } from "@/lib/types";
+
+// The example person you are messaging. He doesn't exist: the face is made with AI.
+const PERSON = { name: "John Doe", username: "john.doe", email: "john@example.com" };
+
+// mine = sent by your automation, theirs = what John answers
+type Item = { kind: "mine"; text: string; buttons?: string[]; chips?: string[] } | { kind: "theirs"; text: string } | { kind: "note"; text: string };
+
+/** The conversation as you see it in your own Instagram, in the order it is sent. */
+function conversation(a: Automation, names: Record<string, string>): Item[] {
+  const host = (url: string | null) => (url && names[url] ? `“${names[url]}”` : site(url));
+  const out: Item[] = [];
+  const comment = a.trigger_type === "comment";
+  const note = (text: string) => out.push({ kind: "note", text });
+  for (let i = 0; i < a.steps.length; i++) {
+    const s: Step = a.steps[i];
+    const last = i === a.steps.length - 1;
+    const vars: Record<string, string> = {
+      ...personVars(PERSON),
+      email: PERSON.email,
+      resource_title: a.resource_title || "the resource",
+      resource_url: a.resource_url || "",
+    };
+    const fill = (t: string) => fillIn(t, vars);
+    const say = (text: string, buttons?: string[], chips?: string[]) => out.push({ kind: "mine", text: fill(text), buttons, chips });
+
+    // After a comment Instagram only gives the username (see vars() in engine.ts); the name comes once they answer.
+    const newPerson = comment && i === 0 && "text" in s && /\{((first|last)_)?name\}/i.test(s.text);
+
+    if (s.type === "opening_dm" || s.type === "message") {
+      let action = buttonAction(s);
+      if (s.type === "opening_dm" && !comment && action === "next") continue; // skipped: they already wrote to us
+      if (action !== "none" && textSize(s.text, true) > textLimit(true)) action = "none"; // same as the switch in the editor
+      const label = (s.type === "opening_dm" ? s.button_label : s.link_label) || "Button";
+      say(s.text, action === "none" ? undefined : [label]);
+      if (newPerson) note(/\{(first_)?name\}/i.test(s.text) ? "Someone new sees their username instead of their name" : "For someone new the last name stays empty");
+      if (action === "link") note(`“${label}” opens ${host(buttonLink(s, a))}`);
+      if (last) continue;
+      if (action === "next") note(`They tap “${label}”`);
+      else if (s.type === "opening_dm" && comment && a.steps[i - 1]?.type !== "follow_gate") note("As soon as they reply");
+    } else if (s.type === "deliver") {
+      say(s.text, a.resource_url ? [s.button_label || "Button"] : undefined);
+      if (a.resource_url) note(`“${s.button_label || "Button"}” opens ${host(a.resource_url)}`);
+    } else if (s.type === "follow_gate") {
+      note("Only if they don't follow you yet");
+      say(s.text, [s.profile_button_label, s.confirm_button_label]);
+      note(`They follow you and tap “${s.confirm_button_label}”`);
+    } else if (s.type === "ask_email") {
+      say(s.text, undefined, s.allow_skip ? [s.skip_label] : undefined);
+      out.push({ kind: "theirs", text: PERSON.email });
+      if (s.confirm_text) say(s.confirm_text);
+    } else if (s.type === "newsletter_optin") {
+      say(s.text, [s.yes_label, s.no_label]);
+      out.push({ kind: "theirs", text: s.yes_label });
+      if (a.steps.slice(i + 1).some((x) => x.type === "ask_email")) note(`“${s.no_label}” skips the email${a.steps.slice(i + 1).some((x) => buttonAction(x) === "link") ? " and gets the link" : ""}`);
+      else if (s.yes_reply) say(s.yes_reply);
+    } else if (s.type === "delay") {
+      note(s.seconds < 60 ? `${s.seconds} second${s.seconds === 1 ? "" : "s"} later` : `${+(s.seconds / 60).toFixed(1)} min later`);
+    }
+  }
+  return out;
+}
+
+const site = (url: string | null) => url?.replace(/^https?:\/\/(www\.)?/i, "").split(/[/?#]/)[0] || "your link (not filled in yet)";
+
+/**
+ * iPhone 17 Pro, in points (1 pt = 1 px here). Screen: 2622 x 1206 pixels at 3x = 874 x 402.
+ * Body: 150.0 x 71.9 mm, and the screen is 144.8 x 66.6 mm, so the edge around it is 2.6 mm = 16 pt.
+ */
+const PHONE = { width: 402, height: 874, edge: 16, corner: 62 };
+const BODY = { width: PHONE.width + 2 * PHONE.edge, height: PHONE.height + 2 * PHONE.edge };
+
+const line = (d: string, size = 24, width = 1.9) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0" fill="none" stroke="currentColor" strokeWidth={width} strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>
+);
+
+/**
+ * Instagram chat on a full-size iPhone 17 Pro. The layout is always 402 pt wide, so lines break where they break on the
+ * phone; on a narrower screen the whole phone is scaled down as one picture. Longer chats scroll inside the phone.
+ */
+export function ChatPreview({ a, names }: { a: Automation; names: Record<string, string> }) {
+  const items = conversation(a, names);
+  const box = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const fit = () => setScale(Math.min(1, el.clientWidth / BODY.width));
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+
+  const avatar = (size: number) => <img src={john.src} alt="" loading="lazy" style={{ width: size, height: size }} className="shrink-0 rounded-full object-cover" />;
+  return (
+    <section className="min-w-0 self-start lg:sticky lg:top-6">
+      <h2 className="card-title mb-5 text-center">Preview on iPhone</h2>
+      <div ref={box} className="overflow-hidden" style={{ height: BODY.height * scale }}>
+        <div className="relative left-1/2 bg-[#1b1c1f]" style={{ width: BODY.width, height: BODY.height, padding: PHONE.edge, borderRadius: PHONE.corner + PHONE.edge, marginLeft: -BODY.width / 2, transform: `scale(${scale})`, transformOrigin: "top center", boxShadow: "inset 0 0 0 3px #6f7177, inset 0 0 0 5px #2b2c30" }}>
+          <div data-testid="screen" className="relative flex flex-col overflow-hidden bg-white text-black" style={{ width: PHONE.width, height: PHONE.height, borderRadius: PHONE.corner, fontFamily: '-apple-system, "SF Pro Text", system-ui, sans-serif', letterSpacing: "-0.016em", colorScheme: "light" }}>
+            {/* status bar with the Dynamic Island */}
+            <div className="relative flex h-[62px] shrink-0 items-center justify-between pl-[52px] pr-[34px] pt-[6px] text-[17px] font-semibold" aria-hidden>
+              <span>9:41</span>
+              <span className="absolute left-1/2 top-[14px] h-[37px] w-[126px] -translate-x-1/2 rounded-full bg-black" />
+              <span className="flex items-center gap-[6px]">
+                <svg width="19" height="12" viewBox="0 0 19 12" fill="currentColor"><rect y="8" width="3" height="4" rx="1" /><rect x="5.2" y="5.5" width="3" height="6.5" rx="1" /><rect x="10.4" y="3" width="3" height="9" rx="1" /><rect x="15.6" width="3" height="12" rx="1" /></svg>
+                <svg width="17" height="12" viewBox="0 0 17 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M1.5 4a10 10 0 0 1 14 0M4 7a6.4 6.4 0 0 1 9 0" /><circle cx="8.5" cy="10.2" r=".8" fill="currentColor" /></svg>
+                <svg width="27" height="13" viewBox="0 0 27 13" fill="none"><rect x=".5" y=".5" width="23" height="12" rx="3.8" stroke="currentColor" opacity=".4" /><rect x="2" y="2" width="20" height="9" rx="2.5" fill="currentColor" /><path d="M25 4.5v4a2.2 2.2 0 0 0 0-4z" fill="currentColor" opacity=".5" /></svg>
+              </span>
+            </div>
+            {/* Instagram's chat header */}
+            <div className="flex h-[52px] shrink-0 items-center gap-3 border-b border-black/[0.07] px-3">
+              {line("M15 4l-8 8 8 8", 26, 2.1)}
+              {avatar(32)}
+              <span className="min-w-0 flex-1 leading-tight">
+                <span className="block truncate text-[16px] font-semibold">{PERSON.name}</span>
+                <span className="block truncate text-[12px] text-[#737373]">{PERSON.username}</span>
+              </span>
+              {line("M5 4h4l1.6 4.4-2.4 1.7a12 12 0 0 0 5.7 5.7l1.7-2.4L20 15v4a1.6 1.6 0 0 1-1.7 1.6A15.4 15.4 0 0 1 3.4 5.7 1.6 1.6 0 0 1 5 4z", 25)}
+              {line("M3 7.5A2.5 2.5 0 0 1 5.5 5h8A2.5 2.5 0 0 1 16 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-8A2.5 2.5 0 0 1 3 16.5zM16 10.5l5-3v9l-5-3", 27)}
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid="chat" tabIndex={0} aria-label="Example chat">
+              <div className="flex flex-col items-center px-6 pb-5 pt-6 text-center">
+                {avatar(96)}
+                <span className="mt-3 text-[20px] font-semibold leading-tight">{PERSON.name}</span>
+                <span className="mt-0.5 text-[14px] text-[#737373]">{PERSON.username} · Instagram</span>
+                <span className="mt-3 rounded-[8px] bg-[#efefef] px-4 py-[7px] text-[14px] font-semibold">View profile</span>
+              </div>
+              <p className="pb-3 text-center text-[12px] text-[#737373]">Today 9:41</p>
+              <div className="flex flex-col gap-2 px-3 pb-4">
+                {items.map((m, i) =>
+                  m.kind === "note" ? (
+                    <p key={i} className="mx-auto max-w-[300px] break-words py-1.5 text-center text-[12px] text-[#8e8e8e]">{m.text}</p>
+                  ) : m.kind === "theirs" ? (
+                    <div key={i} className="flex items-end gap-2">
+                      {avatar(28)}
+                      <div className="max-w-[268px] rounded-[18px] bg-[#efefef] px-3 py-2 text-[15px] leading-[20px] [overflow-wrap:anywhere]">{m.text}</div>
+                    </div>
+                  ) : (
+                    <div key={i} className="flex flex-col items-end">
+                      <div className="max-w-[268px] rounded-[18px] bg-[#7c3aed] px-3 py-2 text-[15px] leading-[20px] text-white">
+                        <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{m.text || " "}</div>
+                        {m.buttons?.map((b, j) => (
+                          <div key={j} className="mt-2 min-w-[200px] rounded-[10px] bg-white px-3 py-2 text-center font-semibold text-black first-of-type:mt-3">{b}</div>
+                        ))}
+                      </div>
+                      {m.chips && (
+                        <div className="mt-2 flex flex-wrap gap-2 self-start pl-9">
+                          {m.chips.map((c, j) => <span key={j} className="rounded-full border border-[#dbdbdb] px-3.5 py-1.5 text-[15px] font-medium">{c}</span>)}
+                        </div>
+                      )}
+                    </div>
+                  ),
+                )}
+              </div>
+            </div>
+            {/* message bar and the home indicator */}
+            <div className="shrink-0 px-3 pt-1.5" aria-hidden>
+              <div className="flex h-[44px] items-center gap-3 rounded-full bg-[#efefef] pl-[5px] pr-3.5">
+                <span className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-full bg-[#7c3aed] text-white">{line("M4 8.5A1.5 1.5 0 0 1 5.5 7H8l1.5-2h5L16 7h2.5A1.5 1.5 0 0 1 20 8.5v8a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 16.5zM12 15.200a3 3 0 1 0 0-6 3 3 0 0 0 0 6", 20)}</span>
+                <span className="flex-1 text-[16px] text-[#737373]">Message…</span>
+                {line("M12 15a3 3 0 0 0 3-3V7a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zM6 12a6 6 0 0 0 12 0M12 18v3")}
+                {line("M5 4h14v16H5zM5 16l4.500-4.500L16 18M15.500 9h.01")}
+                {line("M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.500 14.500a4.500 4.500 0 0 0 7 0M9 9.500h.01M15 9.500h.01")}
+              </div>
+              <div className="flex h-[34px] items-end justify-center pb-2"><span className="h-[5px] w-[139px] rounded-full bg-black" /></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

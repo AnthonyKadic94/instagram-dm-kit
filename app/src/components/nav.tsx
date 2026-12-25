@@ -1,0 +1,302 @@
+"use client";
+
+import Link, { useLinkStatus } from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { LiquidPill, LiquidStart } from "./liquid";
+
+export const spring = { type: "spring", stiffness: 420, damping: 36, mass: 0.9 } as const;
+
+const icon = (d: string, size = 22) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d={d} />
+  </svg>
+);
+
+export const TABS = [
+  { href: "/", label: "Overview", d: "M3 11.5L12 4l9 7.5M5.5 9.5V20h4.5v-5.5h4V20h4.5V9.5" },
+  { href: "/automations", label: "Automations", d: "M13 2.5L4.5 13.5h6.5l-1 8 8.5-11h-6.5l1-8z" },
+  { href: "/posts", label: "Posts", d: "M4 4h16v16H4zM10 9l5 3-5 3z" },
+  { href: "/inbox", label: "Inbox", d: "M20.5 12a8.5 8.5 0 0 1-12.3 7.6L3.5 20.5l1-4.4A8.5 8.5 0 1 1 20.5 12z" },
+  { href: "/contacts", label: "Contacts", d: "M15.5 19.5v-1a4 4 0 0 0-4-4h-5a4 4 0 0 0-4 4v1M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M21.5 19.5v-1a4 4 0 0 0-3-3.9M15 4.1a3.5 3.5 0 0 1 0 6.8" },
+] as const;
+
+const match = (path: string, href: string) => (href === "/" ? path === "/" : path === href || path.startsWith(href + "/"));
+
+/** Swipe direction, following the order of the menu; Settings (gear, top right) comes after the last item. */
+function swipe(from: string, to: string) {
+  const place = (p: string) => {
+    const i = TABS.findIndex((t) => match(p, t.href));
+    return i < 0 ? TABS.length : i;
+  };
+  const [a, b] = [place(from), place(to)];
+  return a === b ? undefined : [b > a ? "swipe-left" : "swipe-right"];
+}
+
+/** Small spinner that appears inside a link while its page is on the way. */
+function Pending({ className = "" }: { className?: string }) {
+  const { pending } = useLinkStatus();
+  return pending ? <span className={`spinner fade-in ${className}`} aria-label="Loading" /> : null;
+}
+
+const AHEAD = [...TABS.map((t) => t.href), "/settings", "/automations/library"];
+const AWAY_AFTER = 5 * 60_000;
+
+/**
+ * Loads all menu pages as soon as the app opens and keeps those copies fresh, so a tapped page can slide in at once.
+ * Asking again costs nothing while a copy is still fresh (staleTimes in next.config.ts). Pauses while nobody uses the app.
+ */
+function useLoadAhead() {
+  const router = useRouter();
+  useEffect(() => {
+    let used = Date.now();
+    // Never while the theme is changing (lib/ink.ts): loading pages in the middle of it makes it stutter.
+    let waiting: ReturnType<typeof setTimeout>;
+    const calm = (run: () => void) => {
+      clearTimeout(waiting);
+      waiting = setTimeout(() => ("ink" in document.documentElement.dataset ? calm(run) : run()), 300);
+    };
+    const load = () => {
+      if ("ink" in document.documentElement.dataset) return;
+      if (document.visibilityState === "visible" && Date.now() - used < AWAY_AFTER) for (const href of AHEAD) router.prefetch(href, { kind: "full" as never });
+    };
+    const back = () => {
+      const away = Date.now() - used;
+      used = Date.now();
+      if (away > 60_000 && document.visibilityState === "visible") calm(() => router.refresh()); // back after a while: newest data, also in the copies
+      else if (away > 5000) calm(load);
+    };
+    load();
+    const every = setInterval(load, 5000);
+    const events = ["pointerdown", "scroll", "visibilitychange"] as const;
+    for (const e of events) document.addEventListener(e, back, { passive: true });
+    // The reel pictures too, so they are there when Automations and Posts slide in.
+    const pictures = setTimeout(() => {
+      fetch("/api/pictures").then((r) => (r.ok ? (r.json() as Promise<string[]>) : []), () => []).then((all) => all.forEach((src) => { new Image().src = src; }), () => {});
+    }, 800);
+    return () => {
+      clearInterval(every);
+      clearTimeout(waiting);
+      clearTimeout(pictures);
+      for (const e of events) document.removeEventListener(e, back);
+    };
+  }, [router]);
+}
+
+/* The pill of the dock: how long it travels, its curve, and how long it is on its way before the page follows. */
+const GLIDE = 380;
+const EASE = "cubic-bezier(0.5, 0, 0.2, 1)";
+const LEAD = 170;
+const useMeasure = typeof window === "undefined" ? useEffect : useLayoutEffect;
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/**
+ * The highlight in the dock. It grows a little while it travels to the tapped item and shrinks again when it arrives.
+ * Where it has to end up is worked out at once, so it moves in step with the name that opens next to the icon.
+ */
+function DockPill({ at }: { at: number }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const was = useRef(-1);
+
+  useMeasure(() => {
+    const pill = ref.current;
+    const box = pill?.parentElement;
+    if (!pill || !box) return;
+    const place = (move: boolean) => {
+      const items = box.querySelectorAll<HTMLElement>("[data-dock]");
+      const item = items[at];
+      box.toggleAttribute("data-liquid-ready", !!item);
+      pill.style.opacity = item ? "1" : "0";
+      if (!item) return;
+      const style = getComputedStyle(item);
+      const closed = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + 22; // 22 = the icon
+      const gap = parseFloat(getComputedStyle(box).columnGap) || 0;
+      const name = item.querySelector<HTMLElement>("[data-name]")?.offsetWidth ?? 0; // 0 on narrow phones: no names there
+      pill.style.transition = move ? `translate ${GLIDE}ms ${EASE}, width ${GLIDE}ms ${EASE}, opacity 150ms` : "none";
+      pill.style.translate = `${items[0].offsetLeft + at * (closed + gap)}px 0`;
+      pill.style.width = `${closed + name}px`;
+    };
+    const move = was.current >= 0 && at >= 0 && was.current !== at && !calm();
+    place(move);
+    if (move) pill.animate([{ scale: "1", easing: "ease-in-out" }, { scale: "1.08 1.16", offset: 0.45, easing: "ease-in-out" }, { scale: "1" }], { duration: GLIDE });
+    was.current = at;
+    const again = () => place(false);
+    addEventListener("resize", again);
+    document.fonts?.ready.then(again);
+    return () => removeEventListener("resize", again);
+  }, [at]);
+
+  return <span ref={ref} aria-hidden className="pointer-events-none absolute left-0 top-1.5 h-12 rounded-full bg-dock-on opacity-0" />;
+}
+
+/**
+ * Floating ink dock (all screen sizes). The white pill flows to the tapped item immediately,
+ * before the page has arrived, so every tap gets instant feedback. The page blurs and fades out behind it
+ * (.dock-fade in globals.css); that layer is under the save bar of the editor.
+ */
+export function Dock() {
+  useLoadAhead();
+  const path = usePathname();
+  const [tapped, setTapped] = useState<{ href: string; from: string } | null>(null);
+  // A tap counts until the address changes; after that the address decides again.
+  const pending = tapped && tapped.from === path ? tapped.href : null;
+  const active = pending ?? TABS.find((t) => match(path, t.href))?.href ?? null;
+  const router = useRouter();
+  const wait = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(wait.current), [path]);
+
+  /** The pill leaves first; the page follows while it is on its way, so preparing the page doesn't stall the pill. */
+  const go = (href: string, e: { preventDefault: () => void }) => {
+    clearTimeout(wait.current);
+    if (href === path || calm()) return;
+    e.preventDefault();
+    wait.current = setTimeout(() => {
+      const root = document.documentElement;
+      root.dataset.swipe = ""; // cards don't glide in on top of the slide (cards-in.tsx)
+      setTimeout(() => delete root.dataset.swipe, 800);
+      router.push(href, { transitionTypes: swipe(path, href) });
+    }, LEAD);
+  };
+
+  return (
+    <>
+    <div aria-hidden style={{ viewTransitionName: "dock-fade" }} className="dock-fade"><i /><i /><i /><b /></div>
+    <nav style={{ viewTransitionName: "dock" }} className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-[calc(env(safe-area-inset-bottom)+12px)] md:pb-5">
+      <div className="pointer-events-auto relative flex items-center gap-0.5 rounded-full bg-dock p-1.5 shadow-[0_12px_40px_rgba(0,0,0,0.25)]">
+        <DockPill at={TABS.findIndex((t) => t.href === active)} />
+        {TABS.map((t) => {
+          const on = active === t.href;
+          return (
+            <Link
+              key={t.href}
+              data-dock
+              href={t.href}
+              prefetch // the whole page is fetched ahead, so the real page swipes in instead of a loading screen
+              transitionTypes={swipe(path, t.href)}
+              aria-label={t.label}
+              aria-current={on ? "page" : undefined}
+              onClick={() => setTapped({ href: t.href, from: path })}
+              onNavigate={(e) => go(t.href, e)}
+              className={`relative flex h-12 items-center rounded-full px-2.5 transition-[color,scale] duration-300 active:scale-95 min-[400px]:px-3 ${on ? "text-dock-on-ink" : "text-dock-ink/60 hover:text-dock-ink"}`}
+            >
+              {on && <LiquidStart className="bg-dock-on" />}
+              <span className="relative grid place-items-center">
+                {icon(t.d)}
+                <Pending className="absolute -right-1.5 -top-1.5 !h-3 !w-3 !border-[1.5px]" />
+              </span>
+              <span aria-hidden className={`relative hidden transition-[grid-template-columns,opacity] duration-[380ms] ease-[cubic-bezier(0.5,0,0.2,1)] motion-reduce:transition-none min-[400px]:grid ${on ? "grid-cols-[1fr] opacity-100" : "grid-cols-[0fr] opacity-0"}`}>
+                <span className="min-w-0 overflow-hidden">
+                  <span data-name className="inline-block whitespace-nowrap pl-2 pr-1 text-[15px] font-medium">{t.label}</span>
+                </span>
+              </span>
+            </Link>
+          );
+        })}
+      </div>
+    </nav>
+    </>
+  );
+}
+
+/** App name at the top left; goes to the Overview. */
+export function HomeLink({ className, children }: { className?: string; children: React.ReactNode }) {
+  return <Link href="/" transitionTypes={swipe(usePathname(), "/")} className={className}>{children}</Link>;
+}
+
+/** The page you were on before Settings: the gear and the back button go there. */
+let lastPage = "/";
+const lastWatchers = new Set<() => void>();
+const watchLast = (f: () => void) => {
+  lastWatchers.add(f);
+  return () => void lastWatchers.delete(f);
+};
+function rememberPage(href: string) {
+  if (href === lastPage) return;
+  lastPage = href;
+  lastWatchers.forEach((f) => f());
+}
+
+/** "‹ Back" at the top left of Settings. */
+export function BackFromSettings() {
+  const to = useSyncExternalStore(watchLast, () => lastPage, () => "/");
+  return (
+    <LinkButton href={to} prefetch transitionTypes={swipe("/settings", to.split("?")[0])} className="card inline-flex h-10 items-center gap-1 !rounded-full pl-2.5 pr-4 text-[15px] font-medium transition active:scale-95">
+      <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M15 18l-6-6 6-6" /></svg>
+      Back
+    </LinkButton>
+  );
+}
+
+/** Round gear button (top right): opens Settings, and closes it again by going back to the page you came from. */
+export function SettingsButton() {
+  const path = usePathname();
+  const [tapped, setTapped] = useState<string | null>(null);
+  const last = useSyncExternalStore(watchLast, () => lastPage, () => "/");
+  const open = match(path, "/settings");
+  useEffect(() => {
+    if (!open) rememberPage(path + location.search);
+  }, [open, path]);
+  const on = tapped === path ? !open : open; // shows the result of the tap at once
+  const to = open ? last : "/settings";
+  return (
+    <Link
+      href={to}
+      prefetch
+      transitionTypes={swipe(path, to.split("?")[0])}
+      aria-label={open ? "Close settings" : "Settings"}
+      onClick={() => {
+        setTapped(path);
+        if (!open) rememberPage(path + location.search); // with the chosen filter
+      }}
+      className={`card relative grid h-10 w-10 shrink-0 place-items-center !rounded-full transition active:scale-90 ${on ? "!bg-ink text-on-ink" : "text-ink"}`}
+    >
+      <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <circle cx="12" cy="12" r="3" />
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+      </svg>
+      <Pending className="absolute -right-0.5 -top-0.5 !h-3 !w-3 !border-[1.5px] text-ink" />
+    </Link>
+  );
+}
+
+/** A link styled as a button (or any tappable link) that shows a spinner the moment it is tapped. */
+export function LinkButton({ href, className, children, ...rest }: { href: string; className?: string; children: React.ReactNode } & Omit<React.ComponentProps<typeof Link>, "href" | "className" | "children">) {
+  return (
+    <Link href={href} className={className} {...rest}>
+      {children}
+      <Pending />
+    </Link>
+  );
+}
+
+/** Spinner for use inside any <Link>, shown while that link's page loads. */
+export function PendingDot({ className }: { className?: string }) {
+  return <Pending className={className} />;
+}
+
+/**
+ * Pill group of links (segmented-control look). The ink thumb flows to the tapped option at once,
+ * while the page with the new filter loads.
+ */
+export function PillLinks({ options, current, small }: { options: { href: string; label: string; key: string }[]; current: string; small?: boolean }) {
+  const [tapped, setTapped] = useState<{ key: string; from: string } | null>(null);
+  const on = tapped && tapped.from === current ? tapped.key : current;
+  return (
+    <div className="relative inline-flex shrink-0 rounded-full bg-tint/60 p-1">
+      <LiquidPill active={on} />
+      {options.map((o) => (
+        <Link
+          key={o.key}
+          data-liquid={on === o.key ? "on" : undefined}
+          href={o.href}
+          scroll={false}
+          onClick={() => setTapped({ key: o.key, from: current })}
+          className={`relative rounded-full font-medium ${small ? "px-3 py-1 text-[13px]" : "px-4 py-1.5 text-[14px]"}`}
+        >
+          {on === o.key && <LiquidStart />}
+          <span className={`relative transition-colors ${on === o.key ? "text-on-ink" : "text-muted"}`}>{o.label}</span>
+        </Link>
+      ))}
+    </div>
+  );
+}
