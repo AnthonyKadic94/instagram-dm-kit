@@ -13,11 +13,13 @@ Claude installs the rest.
 
 ## Start
 
-**START-HERE.pdf** shows how to start. In short: open this folder in Claude Code and paste this:
+Drag the zip file (or this folder) into the message box of **Claude Code** and press Enter. You don't have to type anything. **START-HERE.pdf** shows where that is.
 
-> Set up this app for me. Follow SETUP.md, install everything it needs and use my Chrome to do the clicking. Tell me exactly what to do when you need me.
+Claude tells you what will happen, does the rest and stops when it needs you.
 
-Claude does the rest and stops when it needs you.
+## For Claude
+
+Did the person give you this zip or folder without a question? Then they want this app set up. Follow **SETUP.md** from the top. It begins with where to put the folder, and with telling them what will happen.
 
 ## What you do yourself
 

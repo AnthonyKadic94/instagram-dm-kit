@@ -4,8 +4,8 @@ Your own Instagram DM app: someone comments a word on your reel, and your app se
 
 **[⬇️ Download the app + guide](https://github.com/AnthonyKadic94/instagram-dm-kit/releases/latest/download/instagram-dm-kit.zip)** · [Read the guide (PDF)](https://github.com/AnthonyKadic94/instagram-dm-kit/releases/latest/download/START-HERE.pdf)
 
-1. Unzip the download and put the folder in **Documents**.
-2. Open **START-HERE.pdf** and follow the steps.
+1. Open Claude Code in the Claude app.
+2. Drag the zip file into the message box and press Enter. Claude does the rest.
 
 These links always give you the newest version. The code is in the folder [app](app), so you can see what is in it and what changes.
 

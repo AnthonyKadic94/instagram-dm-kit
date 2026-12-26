@@ -1,6 +1,6 @@
 {
- "version": "2026.12.26-1048",
- "name": "1.4",
+ "version": "2026.12.26-1110",
+ "name": "1.41",
  "database": "35ae4df5cc277bec",
  "files": {
   ".env.example": "0920596df28813ea6acd8ee24718c8026de3dc0ed17c1f78ee7f6c3642ed43f8",
@@ -9,8 +9,8 @@
   "AGENTS.md": "a88ee6ff03e0224bf7fbd2c8047bddea8500b0f4bc8cd367bf7ba2378308cc75",
   "CLAUDE.md": "cc70d1c96771b15ad3ac1225b9635bbc06cdfd8f6e3247609893ef2946c2afdb",
   "LICENSE.md": "a5ece810e2c7d0d251ba77b07a862a3e7b57fc5c8a1be21e1eb161e33b951115",
-  "README.md": "9827455e853bb9bb1b070d8c1175637c3e276eaea7a36841bcfe06e38718af93",
-  "SETUP.md": "814f2d762494edcad333c60a7c6f31df223779ba7900636bd2018681f33491f5",
+  "README.md": "bf63ab96b9bd769736afbfc4f1fcb8b9e2bd2e86cae3a2f258fdd29157ca94e1",
+  "SETUP.md": "02344ed4d35a061832628ef4105fd035c2c399e03004a259d7284628e4f8cca3",
   "eslint.config.mjs": "850b09060b6ac2ac92dfa4d93c2eb54815aa8ea76342da671e12f13968104e64",
   "kit/install-node.sh": "c86bb55a89339bf3b00e3d266deeb2560a45ac70679a848fb9a9d984088fb0dc",
   "kit/mcp.json": "53b47b8752a31a98ab676fafc527a16f711f3bcec0a4e9b0986ecde8b62adf75",
