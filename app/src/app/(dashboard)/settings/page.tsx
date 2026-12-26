@@ -1,11 +1,12 @@
 import { db } from "@/lib/supabase/admin";
+import { complete, ownerDetails } from "@/lib/details";
 import { emailEnabled } from "@/lib/email";
 import { getMe, type IgAccount } from "@/lib/instagram";
 import { requireOwner } from "@/lib/auth";
 import { getHide, getMenu, getTheme, THEME_COLOR } from "@/lib/theme";
 import { waitHours } from "@/lib/wait";
 import { canConnect } from "@/lib/connect";
-import { logout, saveSettings, saveToken, subscribeWebhooks } from "../actions";
+import { logout, saveSettings, saveToken, subscribeWebhooks, testEmail } from "../actions";
 import { HealthAlert, HealthList } from "@/components/health";
 import { BackFromSettings } from "@/components/nav";
 import { Fold } from "@/components/fold";
@@ -28,7 +29,7 @@ export const dynamic = "force-dynamic";
 export default async function Settings(props: PageProps<"/settings">) {
   const sp = await props.searchParams;
   // Everything loads at the same time; the Instagram account comes from a short cache.
-  const [{ email }, { data: s }, igResult, { count: queue }, theme, hide, menu, wait, update, twoStep, measures] = await Promise.all([
+  const [{ email }, { data: s }, igResult, { count: queue }, theme, hide, menu, wait, update, twoStep, measures, details] = await Promise.all([
     requireOwner(),
     db().from("settings").select("*").eq("id", 1).single(),
     getMe().then(
@@ -43,6 +44,7 @@ export default async function Settings(props: PageProps<"/settings">) {
     updateStatus().catch(() => null),
     twoStepOn(),
     chosenMeasures(),
+    ownerDetails(db()),
   ]);
   const { me, error: igError } = igResult;
   const emailReady = emailEnabled() && !!(s?.email_from || process.env.EMAIL_FROM);
@@ -54,6 +56,7 @@ export default async function Settings(props: PageProps<"/settings">) {
       <BackFromSettings />
       <h1 className="page-title mb-2">Settings</h1>
       {sp.saved && <div role="status" className="flex items-center gap-2 rounded-2xl bg-green/30 px-4 py-3 text-sm font-medium"><DrawnCheck /> Saved</div>}
+      {sp.tested && <div role="status" className="flex items-center gap-2 rounded-2xl bg-green/30 px-4 py-3 text-sm font-medium"><DrawnCheck /> Test email sent to your login address</div>}
       {sp.subscribed && <div className="rounded-2xl bg-green/30 px-4 py-3 text-sm">✓ Your account is subscribed to comments, messages and button taps</div>}
       {sp.error && <div className="rounded-2xl bg-red/10 px-4 py-3 text-sm text-red">{String(sp.error)}</div>}
 
@@ -77,7 +80,18 @@ export default async function Settings(props: PageProps<"/settings">) {
       </Fold>
 
       <form action={saveSettings} className="space-y-4">
-        <section className="card space-y-3 p-5">
+        <section id="details" className="card scroll-mt-6 space-y-3 p-5">
+          <h2 className="card-title">Your details</h2>
+          <p className="text-[13px] text-muted">Shown on your public <a href="/privacy" target="_blank" className="link">privacy page</a>, and your name under your emails.</p>
+          {!complete(details) && <p className="flex items-center gap-1.5 text-[13px] text-muted"><i className="h-1.5 w-1.5 shrink-0 rounded-full bg-orange" /> Only needed once an automation asks people for their email.</p>}
+          <div className="grid gap-3 md:grid-cols-2">
+            <div><label className="label" htmlFor="details-name">Your name or business name</label><input id="details-name" name="details_name" maxLength={120} defaultValue={details.name} className="input" /></div>
+            <RevealArea><label className="label" htmlFor="details-email">Contact email <Eye /></label><input id="details-email" name="details_email" type="email" maxLength={200} defaultValue={details.email} placeholder="hello@yourdomain.com" className="input private" /></RevealArea>
+            <RevealArea className="md:col-span-2"><label className="label" htmlFor="details-address">Business address (in the EU you normally need this) <Eye /></label><input id="details-address" name="details_address" maxLength={300} defaultValue={details.address} className="input private" /></RevealArea>
+          </div>
+        </section>
+
+        <section id="email" className="card scroll-mt-6 space-y-3 p-5">
           <h2 className="card-title">Email</h2>
           <p className="text-[13px] text-muted">Sends people their link by email too, from your own address. For newsletters, see Contacts.</p>
           <p className="flex items-center gap-1.5 text-[13px] text-muted">
@@ -88,8 +102,8 @@ export default async function Settings(props: PageProps<"/settings">) {
           <div className="grid gap-3 md:grid-cols-2">
             <RevealArea className="md:col-span-2"><label className="label">Send from (an address on your own domain) <Eye /></label><input name="email_from" defaultValue={s?.email_from || ""} placeholder="Your Name <hello@yourdomain.com>" className="input private" /></RevealArea>
             <RevealArea><label className="label">Reply-to <Eye /></label><input name="email_reply_to" defaultValue={s?.email_reply_to || ""} className="input private" /></RevealArea>
-            <div><label className="label">Brand name (email footer)</label><input name="brand_name" defaultValue={s?.brand_name || ""} className="input" /></div>
           </div>
+          {emailReady && <button type="submit" formAction={testEmail} formNoValidate className="btn">Send me a test email</button>}
         </section>
 
         <section className="card space-y-4 p-5">

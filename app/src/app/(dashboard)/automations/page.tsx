@@ -4,6 +4,8 @@ import { EmptyState } from "@/components/empty-state";
 import { LiveToggle } from "@/components/live-toggle";
 import { SubmitButton } from "@/components/submit-button";
 import { db } from "@/lib/supabase/admin";
+import { complete, MISSING, missingSetup, ownerDetails } from "@/lib/details";
+import { senderReady } from "@/lib/email";
 import { listMedia, type IgMedia } from "@/lib/instagram";
 import { mediaIds, needsReel, REEL_FIRST, type Automation } from "@/lib/types";
 import { perAutomation } from "@/lib/stats";
@@ -28,12 +30,21 @@ const SYMBOL: Record<string, string> = { comment: "∞", dm_keyword: "✉️", s
 
 export default async function Automations() {
   await requireOwner();
-  const [{ data }, stats, media, archived] = await Promise.all([
+  const [{ data }, stats, media, archived, details, sender] = await Promise.all([
     db().from("automations").select("*").order("created_at", { ascending: false }),
     perAutomation(),
     listMedia(50).catch(() => [] as IgMedia[]), // cached; only for the thumbnails
     archivedIds(),
+    ownerDetails(db()),
+    senderReady(),
   ]);
+  const missing = (a: Automation) => missingSetup(a.steps, { details: complete(details), sender });
+  /** What has to happen before it can be turned on. */
+  const first = (a: Automation) => {
+    if (needsReel(a)) return { first: REEL_FIRST };
+    const m = missing(a);
+    return m ? { first: MISSING[m].short, href: MISSING[m].href } : {};
+  };
   const all = (data || []) as Automation[];
   const list = all.filter((a) => !archived.has(a.id));
   const put = all.length - list.length;
@@ -68,7 +79,7 @@ export default async function Automations() {
               key={a.id}
               id={a.id}
               title={<CardTitle id={a.id} name={a.name} />}
-              corner={<LiveToggle active={a.active} action={toggleAutomation.bind(null, a.id)} first={needsReel(a) ? REEL_FIRST : undefined} bare />}
+              corner={<LiveToggle active={a.active} action={toggleAutomation.bind(null, a.id)} {...first(a)} bare />}
               covers={covers}
               symbol={needsReel(a) ? <span className="text-[13px] font-medium text-muted">Draft</span> : SYMBOL[a.trigger_type]}
               about={`Edit ${a.name}. ${needsReel(a) ? "Draft, no reel selected yet. " : ""}${when(a)}. ${gets(a)}.`}

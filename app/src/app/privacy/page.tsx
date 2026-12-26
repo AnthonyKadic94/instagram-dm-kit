@@ -1,3 +1,4 @@
+import { cleanDetails, ownerDetails } from "@/lib/details";
 import { db } from "@/lib/supabase/admin";
 
 export const dynamic = "force-dynamic";
@@ -5,14 +6,13 @@ export const metadata = { title: "Privacy Policy" };
 
 /**
  * Public privacy notice (GDPR Art. 13). Meta also requires a privacy policy URL for the app.
- * Fill in the controller details via env vars: PRIVACY_CONTROLLER, PRIVACY_CONTACT_EMAIL, PRIVACY_ADDRESS.
+ * Who the owner is comes from Settings → Your details. Until that is filled in, people are pointed to the Instagram account.
  * This is a solid starting template, not legal advice: have it reviewed for your situation.
  */
 export default async function Privacy() {
-  const { data: s } = await db().from("settings").select("brand_name, ig_username, retention_days").eq("id", 1).single();
-  const controller = process.env.PRIVACY_CONTROLLER || s?.brand_name || "[Your name / business]";
-  const contact = process.env.PRIVACY_CONTACT_EMAIL || "[privacy contact email]";
-  const address = process.env.PRIVACY_ADDRESS || "[business address]";
+  const [{ data: s }, details] = await Promise.all([db().from("settings").select("ig_username, retention_days").eq("id", 1).single(), ownerDetails(db()).catch(() => cleanDetails({}))]); // this page always has to open
+  const account = s?.ig_username ? `@${s.ig_username} on Instagram` : "the Instagram account that sent you here";
+  const controller = [details.name || `The owner of ${account}`, details.address].filter(Boolean).join(", ");
   const days = s?.retention_days ?? 730;
 
   return (
@@ -21,7 +21,7 @@ export default async function Privacy() {
       <p className="text-muted">Last updated: {new Date().getFullYear()}</p>
 
       <h2 className="font-semibold text-base pt-2">Who we are</h2>
-      <p>{controller}, {address} (“we”) is the controller of the personal data described here. Contact: {contact}.</p>
+      <p>{controller} (“we”) is the controller of the personal data described here. Contact: {details.email || `send a message to ${account}`}.</p>
 
       <h2 className="font-semibold text-base pt-2">What we collect and why</h2>
       <ul className="list-disc pl-5 space-y-1">
@@ -38,7 +38,7 @@ export default async function Privacy() {
       <p>Contacts with no interaction for {days} days are deleted automatically. If you said yes to our emails, we keep your details until you withdraw that or ask us to delete them.</p>
 
       <h2 className="font-semibold text-base pt-2">Your rights</h2>
-      <p>You have the right to access, rectify, erase, restrict or object to processing of your data, to data portability, and to withdraw consent at any time. Email {contact} or DM us on Instagram and we&apos;ll act on it within 30 days. You can also lodge a complaint with your data protection authority.</p>
+      <p>You have the right to access, rectify, erase, restrict or object to processing of your data, to data portability, and to withdraw consent at any time. {details.email ? `Email ${details.email} or DM` : "DM"} us on Instagram and we&apos;ll act on it within 30 days. You can also lodge a complaint with your data protection authority.</p>
 
       <h2 className="font-semibold text-base pt-2">Deleting your data via Instagram</h2>
       <p>If you remove our app&apos;s access in Instagram settings, Meta sends us a deletion request and we delete all data we hold about your Instagram account.</p>

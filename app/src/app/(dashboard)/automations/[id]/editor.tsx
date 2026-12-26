@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { buttonAction, directSteps, EMAIL_TEXTS, flowProblems, mediaIds, missingPermission, needsReel, NO_REEL, opensWithLink, REEL_FIRST, type Automation, type Step, type StepType } from "@/lib/types";
+import { MISSING, missingSetup } from "@/lib/details";
 import type { IgMedia } from "@/lib/instagram";
 import type { LibraryEntry } from "@/lib/library-items";
 import { saveAutomation, toggleAutomation } from "../../actions";
@@ -26,7 +27,7 @@ import { ReplyPills, withDraft } from "./reply-pills";
 import { StepFields } from "./step-fields";
 import { between, buttonTooLong, deliveryOf, EMAIL_STEPS, lateFollowCheck, newStep, STEP_INFO, withFollowCheck, type Delivery } from "./steps";
 
-export default function Editor({ initial, media, mediaError, emailOn, library, results }: { initial: Automation; media: IgMedia[]; mediaError: string | null; emailOn: boolean; library: LibraryEntry[]; /** Null while it is new. */ results: ReactNode }) {
+export default function Editor({ initial, media, mediaError, ready, library, results }: { initial: Automation; media: IgMedia[]; mediaError: string | null; /** What is filled in under Settings. */ ready: { details: boolean; sender: boolean }; library: LibraryEntry[]; /** Null while it is new. */ results: ReactNode }) {
   const [a, setA] = useState<Automation>(initial);
   const [keywords, setKeywords] = useState(initial.keywords.join(", "));
   const [error, setError] = useState<string | null>(null);
@@ -36,8 +37,7 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
   const nameField = useRef<HTMLTextAreaElement>(null);
   const [askDelete, setAskDelete] = useState(false);
   const liveSwitch = useRef<HTMLLabelElement>(null);
-  const turnOn = useRef<HTMLButtonElement>(null);
-  const [reelFirst, setReelFirst] = useState(false); // tried to turn it on without a reel
+  const [tried, setTried] = useState(false); // tried to turn it on while something has to happen first
   const [showResults, setShowResults] = useState(false); // same page, so unsaved changes stay
   const [justSaved, setJustSaved] = useState(false);
   useEffect(() => {
@@ -114,7 +114,7 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
         swapFirst({ ...first, ...(untouched ? EMAIL_TEXTS.opening : {}), button_action: "next" });
       }
       if (!steps.some((s) => s.type === "deliver")) steps.push(p.deliver ?? newStep("deliver"));
-      steps = steps.map((s) => (s.type === "deliver" ? { ...s, send_email: emailOn } : s));
+      steps = steps.map((s) => (s.type === "deliver" ? { ...s, send_email: ready.sender } : s));
       // First permission, then the address. Whatever was there before the switch comes back in its own order.
       const email = p.email.some((s) => s.type === "ask_email") ? p.email : [newStep("newsletter_optin"), newStep("ask_email")];
       const upToAsk = email.findIndex((s) => s.type === "ask_email") + 1;
@@ -136,15 +136,16 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
   }
 
   const draft = needsReel(a);
+  const missing = missingSetup(a.steps, ready);
+  const first = draft ? REEL_FIRST : missing ? MISSING[missing].short : null; // what has to happen before it can be turned on
   function save(activate?: boolean, then?: () => void) {
-    if (draft && (activate ?? a.active)) {
+    if (draft ? (activate ?? a.active) : missing && activate) {
       guard.stay();
-      setReelFirst(true);
+      setTried(true);
       nudge(liveSwitch.current);
-      nudge(turnOn.current);
       return;
     }
-    setReelFirst(false);
+    setTried(false);
     setError(null);
     setDiscarded(null);
     const markSaved = begin();
@@ -235,7 +236,10 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
     </p>
   ));
 
-  const blocked = reelFirst && draft; // gone as soon as a reel is chosen
+  const blocked = tried && !!first; // gone as soon as it is solved
+  // Offered once nothing is missing any more. It never goes live by itself.
+  const canTurnOn = !a.active && !first && !problems.length && (a.match_mode === "any" || !!keywords.trim());
+  const saveLabel = draft && !a.active ? "Save draft" : "Save";
 
   return (
     <div className="mx-auto max-w-[1040px] space-y-10 pb-44">
@@ -244,7 +248,7 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
         <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M15 18l-6-6 6-6" /></svg>
         Automations
       </LinkButton>
-      <div className="flex flex-col gap-4 md:flex-row md:items-center md:gap-3">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:gap-3">
         {/* the invisible copy makes the field grow with the name, so long names wrap */}
         <div className="flex min-w-0 items-start gap-2 md:mr-3">
         <div className="page-title -mx-1 grid min-w-0 max-w-full [&>*]:col-start-1 [&>*]:row-start-1 [&>*]:rounded-2xl [&>*]:border-2 [&>*]:border-transparent [&>*]:px-1 [&>*]:[overflow-wrap:anywhere]">
@@ -253,27 +257,24 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
         </div>
         <button type="button" aria-label="Rename this automation" title="Rename" className="btn mt-1 h-9 w-9 shrink-0 bg-tint/70 !p-0" onClick={() => nameField.current?.select()}><PencilIcon /></button>
         </div>
-        <div className="flex shrink-0 items-center gap-3">
-        <div className="relative min-w-0 flex-1">
-        <label ref={liveSwitch} className={`flex h-[46px] min-w-0 cursor-pointer items-center justify-between gap-4 rounded-full pl-5 pr-2.5 shadow-[0_6px_22px_rgba(20,21,23,0.08)] transition active:scale-[0.98] md:w-auto ${blocked ? "bg-red/20 text-red ring-2 ring-red" : a.active ? "bg-green/40" : "bg-tint/80"}`}>
-          <span className="text-[17px] font-semibold">{pending ? "Saving…" : a.active ? "Live" : draft ? "Draft" : "Off"}</span>
-          <input type="checkbox" role="switch" aria-label="Automation is live" className="switch" checked={a.active} disabled={pending} aria-describedby={blocked ? "reel-first" : undefined} onChange={() => save(!a.active)} />
-        </label>
-        {blocked && <p id="reel-first" role="alert" className="mt-2 whitespace-nowrap pl-5 text-[14px] font-medium text-red md:absolute md:left-0 md:top-full">{REEL_FIRST}</p>}
-        </div>
+        {/* Always at the right, with the live switch last. The word stays "Live": only the dot and the switch show if it is on. */}
+        <div className={`flex shrink-0 flex-wrap items-center justify-end gap-2 lg:ml-auto lg:flex-nowrap ${blocked ? "max-lg:pb-7" : ""}`}>
         {results && (
           <button type="button" className={VIEW_BUTTON} onClick={() => { if (!showResults) router.refresh(); setShowResults(!showResults); }}>
             {showResults ? "Edit automation" : "See results"}
           </button>
         )}
+        {(!saved || !a.id) && <button type="button" className={`btn-save h-[46px] shrink-0 whitespace-nowrap !px-5 !text-[17px] ${saved ? "" : "save-glow"}`} disabled={pending} onClick={() => save()}>{saveLabel}</button>}
+        {canTurnOn && <button type="button" className="btn-primary h-[46px] shrink-0 whitespace-nowrap !px-5 !text-[17px] max-md:hidden" disabled={pending} onClick={() => save(true)}>{saved && a.id ? "Turn on" : "Save & turn on"}</button>}
+        <div className="relative shrink-0">
+        <label ref={liveSwitch} className={`flex h-[46px] cursor-pointer items-center gap-3 rounded-full pl-5 pr-2.5 shadow-[0_6px_22px_rgba(20,21,23,0.08)] transition active:scale-[0.98] ${blocked ? "bg-red/20 text-red ring-2 ring-red" : a.active ? "bg-green/40" : "bg-tint/80"}`}>
+          <i aria-hidden className={`h-2.5 w-2.5 shrink-0 rounded-full transition-colors ${a.active ? "live-dot bg-green" : blocked ? "bg-red" : "bg-muted/50"}`} />
+          <span className="text-[17px] font-semibold">Live</span>
+          <input type="checkbox" role="switch" aria-label="Live" className="switch" checked={a.active} disabled={pending} aria-describedby={blocked ? "do-first" : undefined} onChange={() => save(!a.active)} />
+        </label>
+        {blocked && <p id="do-first" role="alert" className="absolute right-3 top-full mt-1.5 whitespace-nowrap text-[14px] font-medium text-red">{first}</p>}
         </div>
-        <AnimatePresence initial={false}>
-          {!saved && (
-            <motion.button key="save-top" type="button" className="btn-save save-glow shrink-0 !px-7 !py-3 !text-[17px]" initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }} disabled={pending} onClick={() => save()}>
-              {pending ? <><span className="spinner" /> Saving…</> : "Save"}
-            </motion.button>
-          )}
-        </AnimatePresence>
+        </div>
       </div>
       </div>
 
@@ -350,6 +351,12 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
             <input type="checkbox" role="switch" className="switch" checked={mails} onChange={(e) => setMails(e.target.checked)} />
           </label>
         )}
+        {missing && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-red/10 px-4 py-3 text-sm">
+            <span className="min-w-0 flex-1 basis-60"><b className="block font-semibold text-red">{MISSING[missing].short}</b>{MISSING[missing].why}</span>
+            <LinkButton href={MISSING[missing].href} className="btn-danger">{MISSING[missing].button}</LinkButton>
+          </div>
+        )}
         {(delivery === "email" || usesName) && <div className="grid gap-4 md:grid-cols-2">
           {delivery === "email" && (
             <div>
@@ -363,7 +370,6 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
           </div>
           {delivery === "email" && mails && (
             <>
-              {!emailOn && <p className="rounded-2xl bg-orange/15 px-4 py-3 text-sm md:col-span-2">Email sending isn&apos;t set up yet. Emails are collected and the link arrives in the DM, but no email is sent.</p>}
               <div {...FILL_AREA} className="max-w-xl space-y-4 md:col-span-2">
                 <div>
                 <label className="label" htmlFor="mail-subject">Email subject</label>
@@ -412,6 +418,10 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
             {s.type === "opening_dm" && a.trigger_type !== "comment" && buttonAction(s) === "next" && (
               <p className="mb-3 rounded-2xl bg-orange/15 px-4 py-3 text-sm">With this trigger the person already messaged you, so this first message is skipped and the next one is sent right away.</p>
             )}
+            {s.type === "follow_gate" && (
+              // Instagram only tells if someone follows once they have messaged the owner.
+              <p className="-mt-1 mb-4 text-[14px] text-muted">Only sent to people who don&apos;t follow you yet{i === 0 && a.trigger_type === "comment" ? ", or who never messaged you: Instagram can't tell us then." : "."}</p>
+            )}
             {fields(i)}
             {i === askFirst && (
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-orange/15 px-4 py-3 text-sm">
@@ -442,7 +452,7 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
         </div>
       </section>
 
-      <ChatPreview a={a} names={Object.fromEntries(items.map((i) => [i.href, i.title]))} />
+      <ChatPreview a={a} keyword={a.match_mode === "any" ? "" : keywords.split(",")[0].trim()} names={Object.fromEntries(items.map((i) => [i.href, i.title]))} />
       </div>
 
       {a.id && (
@@ -457,7 +467,7 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
       <AnimatePresence initial={false}>
         {(!saved || !a.id || error || justSaved || discarded) && (
           <motion.div key="save-bar" className="fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+84px)] z-30 mx-auto flex max-w-2xl flex-wrap items-center gap-2 rounded-[24px] bg-tint/90 p-2 pl-4 shadow-[0_12px_40px_rgba(0,0,0,0.14)] ring-1 ring-ink/5 backdrop-blur-xl side:bottom-[calc(env(safe-area-inset-bottom)+12px)] md:bottom-[92px] md:left-[calc(var(--side)+12px)] side:md:bottom-5" initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 24 }} transition={spring}>
-            {error || blocked ? <span role={error ? "alert" : undefined} className="basis-full text-sm font-medium text-red md:flex-1 md:basis-auto">{error || REEL_FIRST}</span> : (
+            {error || blocked ? <span role={error ? "alert" : undefined} className="basis-full text-sm font-medium text-red md:flex-1 md:basis-auto">{error || first}</span> : (
               <span role="status" className="flex min-h-10 min-w-0 flex-1 items-center gap-2 text-sm text-muted">
                 {pending ? <><span className="spinner" /> Saving…</> : saved && discarded ? <span className="font-medium text-ink">Changes discarded</span> : saved && a.id ? <span className="flex items-center gap-1.5"><DrawnCheck /> All saved</span> : <><i className="h-2 w-2 shrink-0 rounded-full bg-orange" /><span className="whitespace-nowrap font-medium text-ink">Not saved yet</span></>}
               </span>
@@ -465,10 +475,10 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
             {!saved && <button type="button" className="btn" disabled={pending} onClick={discard}>Discard changes</button>}
             {saved && discarded && <button type="button" className="btn" disabled={pending} onClick={undoDiscard}>Undo</button>}
             {(!saved || !a.id) && (
-              // On a phone two save buttons get a line of their own.
+              // On a phone the save buttons get a line of their own.
               <span className={`flex gap-2 ${a.active ? "" : "basis-full pr-2 [&>button]:flex-1 md:basis-auto md:pr-0 md:[&>button]:flex-none"}`}>
-                <button type="button" className={`btn-save ${saved ? "" : "save-glow"}`} disabled={pending} onClick={() => save()}>{draft && !a.active ? "Save draft" : "Save"}</button>
-                {!a.active && <button ref={turnOn} type="button" className={blocked ? "btn-danger" : "btn-primary"} disabled={pending} onClick={() => save(true)}>Save & turn on</button>}
+                <button type="button" className={`btn-save ${saved ? "" : "save-glow"}`} disabled={pending} onClick={() => save()}>{saveLabel}</button>
+                {canTurnOn && <button type="button" className="btn-primary" disabled={pending} onClick={() => save(true)}>Save & turn on</button>}
               </span>
             )}
             {error && saved && a.id && <button type="button" className="btn" onClick={() => setError(null)}>OK</button>}

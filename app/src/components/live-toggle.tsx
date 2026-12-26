@@ -2,9 +2,10 @@
 
 import { useOptimistic, useRef, useState, useTransition } from "react";
 import { nudge } from "@/lib/nudge";
+import { LinkButton } from "./nav";
 
 /** iOS switch that flips instantly and saves in the background (optimistic). */
-export function LiveToggle({ active, action, label = "Live", bare, first }: { /** Only the switch, no word. */ bare?: boolean; active: boolean; action: (next: boolean) => Promise<string | null>; label?: string; /** What has to happen before it can be turned on. */ first?: string }) {
+export function LiveToggle({ active, action, label = "Live", bare, first, href }: { /** Only the switch, no word. */ bare?: boolean; active: boolean; action: (next: boolean) => Promise<string | null>; label?: string; /** What has to happen before it can be turned on. */ first?: string; /** Where to do that. */ href?: string }) {
   const [on, setOn] = useOptimistic(active);
   const [pending, start] = useTransition();
   const [tried, setTried] = useState(false);
@@ -36,7 +37,7 @@ export function LiveToggle({ active, action, label = "Live", bare, first }: { /*
           }}
         />
       </label>
-      {blocked && <span role="alert" className="text-[13px] font-medium text-red">{first}</span>}
+      {blocked && <span role="alert" className="text-[13px] font-medium text-red">{href ? <LinkButton href={href} className="underline underline-offset-2">{first}</LinkButton> : first}</span>}
     </span>
   );
 }

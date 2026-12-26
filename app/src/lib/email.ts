@@ -1,5 +1,6 @@
 import "server-only";
 import { Resend } from "resend";
+import { ownerDetails } from "./details";
 import { db } from "./supabase/admin";
 
 let resend: Resend | null = null;
@@ -15,6 +16,11 @@ export function appUrl() {
 
 export function emailEnabled() {
   return !!process.env.RESEND_API_KEY;
+}
+
+/** The key is there and it is known from which address to send. */
+export async function senderReady() {
+  return emailEnabled() && !!(await from()).from;
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -39,11 +45,11 @@ function layout(inner: string, footer: string) {
 }
 
 async function from() {
-  const { data } = await db().from("settings").select("email_from, email_reply_to, brand_name").eq("id", 1).single();
+  const [{ data }, details] = await Promise.all([db().from("settings").select("email_from, email_reply_to, brand_name").eq("id", 1).single(), ownerDetails(db()).catch(() => null)]);
   return {
     from: data?.email_from || process.env.EMAIL_FROM || "",
     replyTo: data?.email_reply_to || process.env.EMAIL_REPLY_TO || undefined,
-    brand: data?.brand_name || "",
+    brand: details?.name || (data?.brand_name === "My Business" ? "" : data?.brand_name) || "",
   };
 }
 
@@ -75,4 +81,13 @@ export async function sendResourceEmail(opts: {
   await log(opts.contactId, "resource", opts.subject, data?.id ?? null, error ? `error: ${error.message}` : "sent");
   if (error) throw new Error(error.message);
   return { id: data?.id };
+}
+
+/** From Settings, to the owner's own login address. Returns an error text, or null when Resend accepted it. */
+export async function sendTestEmail(to: string): Promise<string | null> {
+  const c = client(), f = await from();
+  if (!c || !f.from) return "Email sending isn't set up yet.";
+  const html = layout(textToHtml("Hey! 👋\n\nThis is a test from your own app. Emails to your contacts look like this and come from the same address."), esc(f.brand));
+  const { error } = await c.emails.send({ from: f.from, replyTo: f.replyTo, to, subject: "It works: your app can send emails", html });
+  return error?.message ?? null;
 }

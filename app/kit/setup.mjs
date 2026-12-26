@@ -3,9 +3,10 @@
  * Does the technical setup. Claude runs this; see SETUP.md.
  * Passwords and secrets are typed into a page on this computer and are never printed.
  *
+ *   node kit/setup.mjs install    everything until the app is online: the four steps below, one after another
  *   node kit/setup.mjs start      is everything installed and logged in?
  *   node kit/setup.mjs database   hosting project + free database in Frankfurt
- *   node kit/setup.mjs you        opens a page: email, password, Instagram name
+ *   node kit/setup.mjs you        opens a page: email and password
  *   node kit/setup.mjs publish    puts the app online
  *   node kit/setup.mjs copy-code  puts the webhook verify token on the clipboard
  *   node kit/setup.mjs secret --app-id 123 --config-id 456   opens a page: app secret
@@ -31,10 +32,11 @@ const OURS = ["APP_URL", "OWNER_EMAIL", "IG_USERNAME", "PRIVACY_CONTROLLER", "PR
 const win = process.platform === "win32";
 
 const ok = (t) => console.log("OK    " + t);
-const next = (t) => console.log("NEXT  " + t);
+let whole = false; // "install" runs all steps, so the hints in between point back to that one command
+const next = (t) => whole || console.log("NEXT  " + t);
 function stop(problem, todo) {
   console.log("STOP  " + problem);
-  if (todo) next(todo);
+  if (todo) console.log("NEXT  " + (whole ? todo.replace(/setup\.mjs (start|database|you|publish)\b/g, "setup.mjs install") : todo));
   process.exit(1);
 }
 
@@ -102,6 +104,12 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const page = (title, body) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(title)}</title>
 <style>body{font:16px/1.5 system-ui;background:#f3f4f0;color:#141517;display:grid;place-items:center;min-height:100vh;margin:0;padding:20px;box-sizing:border-box}main{background:#fff;border-radius:28px;padding:32px;max-width:440px;width:100%;box-sizing:border-box}h1{font-size:26px;margin:0 0 8px}p{color:#5c5f66;margin:0 0 16px}label{display:block;font-weight:600;margin-top:16px}small{display:block;color:#5c5f66;font-weight:400}input{width:100%;box-sizing:border-box;font:inherit;padding:12px 16px;border:1px solid #d9dadd;border-radius:16px;margin-top:6px}button{font:inherit;font-weight:600;background:#141517;color:#fff;border:0;border-radius:99px;padding:14px;width:100%;margin-top:24px;cursor:pointer}.err{background:#fde8e6;color:#b3261e;border-radius:16px;padding:12px 16px}</style><main>${body}</main></html>`;
 
+function openPage(url) {
+  if (process.env.KIT_NO_OPEN) return;
+  const [cmd, args] = win ? ["cmd", ["/c", "start", "", url]] : [process.platform === "darwin" ? "open" : "xdg-open", [url]];
+  spawn(cmd, args, { stdio: "ignore", detached: true }).on("error", () => {}).unref();
+}
+
 /** Opens a form in the browser and waits. `save` returns an error text, or nothing when all is well. */
 export function askInBrowser({ title, intro, fields, save }) {
   return new Promise((done) => {
@@ -139,9 +147,7 @@ export function askInBrowser({ title, intro, fields, save }) {
     server.listen(0, "127.0.0.1", () => {
       const url = `http://127.0.0.1:${server.address().port}${path}`;
       console.log(`WAIT  A page has opened in the browser. The user fills it in personally: ${url}`);
-      if (process.env.KIT_NO_OPEN) return;
-      const [cmd, args] = win ? ["cmd", ["/c", "start", "", url]] : [process.platform === "darwin" ? "open" : "xdg-open", [url]];
-      spawn(cmd, args, { stdio: "ignore", detached: true }).on("error", () => {}).unref();
+      openPage(url);
     });
   });
 }
@@ -173,6 +179,27 @@ const MIGRATIONS = () => ({ migrations: join(ROOT, "supabase", "migrations"), co
 // ------------------------------------------------------------------ steps
 
 const steps = {
+  /** From nothing to an app that is online. Can be run again: it skips what is done. */
+  async install() {
+    whole = true;
+    if (!existsSync(join(ROOT, "node_modules", "pg"))) {
+      console.log("Installing the app's parts…");
+      const r = spawnSync("npm", ["ci", "--no-audit", "--no-fund"], { cwd: ROOT, encoding: "utf8", shell: win, maxBuffer: 1 << 26 });
+      if (r.status !== 0) stop(`Installing the app's parts failed:\n${tail(`${r.stdout || ""}\n${r.stderr || ""}`)}`, "Fix the cause and run: node kit/setup.mjs install");
+    }
+    steps.start();
+    await steps.database();
+    if (readEnv().OWNER_EMAIL) {
+      await sql(closeSignups); // also when an earlier try stopped right before this
+      ok("The login exists already");
+    } else await steps.you();
+    await steps.publish();
+    whole = false;
+    openPage(`${readEnv().APP_URL}/login`);
+    ok("The login page of the app has opened in the browser");
+    next("The user logs in and looks around. Then SETUP.md, Part 2");
+  },
+
   start() {
     const [major, minor] = process.versions.node.split(".").map(Number);
     if (major < 20 || (major === 20 && minor < 9)) stop(`Node.js ${process.versions.node} is too old.`, "Mac: run bash kit/install-node.sh. Windows: winget install --id OpenJS.NodeJS.LTS -e");
@@ -224,20 +251,15 @@ const steps = {
   async you() {
     need(readEnv(), ["SUPABASE_SECRET_KEY"], "Run: node kit/setup.mjs database");
     await askInBrowser({
-      title: "Your details",
-      intro: "This page runs on your own computer. Claude can't see your password.",
+      title: "Make your login",
+      intro: "You log in to your own app with this. This page runs on your own computer: Claude can't see your password.",
       fields: [
-        { name: "email", label: "Your email", hint: "You log in to your app with this", type: "email" },
+        { name: "email", label: "Your email", type: "email" },
         { name: "password", label: "Choose a password", hint: "At least 10 characters. Save it in your password manager", type: "password", min: 10 },
-        { name: "ig", label: "Your Instagram name" },
-        { name: "business", label: "Your name or business name", hint: "Shown on your app's privacy page" },
-        { name: "address", label: "Business address", hint: "Shown on your privacy page. In the EU you normally need this", optional: true },
       ],
       async save(v) {
         if (!/^\S+@\S+\.\S+$/.test(v.email || "")) return "That email address doesn't look right.";
         if ((v.password || "").length < 10) return "Use at least 10 characters for the password.";
-        const ig = (v.ig || "").replace(/^.*instagram\.com\//i, "").replace(/^@/, "").replace(/[/?].*$/, "").toLowerCase();
-        if (!/^[a-z0-9._]{1,30}$/.test(ig)) return "That Instagram name doesn't look right. Use only the name, like yourname.";
         const e = readEnv();
         const { createClient } = await import("@supabase/supabase-js");
         const { admin } = createClient(e.NEXT_PUBLIC_SUPABASE_URL, e.SUPABASE_SECRET_KEY, { auth: { persistSession: false } }).auth;
@@ -252,7 +274,7 @@ const steps = {
           if (error) return `Your password couldn't be saved: ${error.message}`;
         }
         saveEnv({
-          OWNER_EMAIL: email, IG_USERNAME: ig, PRIVACY_CONTROLLER: v.business, PRIVACY_CONTACT_EMAIL: email, PRIVACY_ADDRESS: v.address || "", META_GRAPH_VERSION: "v27.0",
+          OWNER_EMAIL: email, META_GRAPH_VERSION: "v27.0",
           NEXT_PUBLIC_TIMEZONE: Intl.DateTimeFormat().resolvedOptions().timeZone || "",
           CRON_SECRET: e.CRON_SECRET || randomBytes(32).toString("hex"), IG_VERIFY_TOKEN: e.IG_VERIFY_TOKEN || randomBytes(24).toString("hex"),
         });

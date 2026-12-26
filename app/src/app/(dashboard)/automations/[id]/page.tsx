@@ -7,7 +7,8 @@ import { listMedia, type IgMedia } from "@/lib/instagram";
 import { directSteps, mediaIds, NO_REEL, type Automation } from "@/lib/types";
 import { archivedIds } from "@/lib/archive";
 import { askedWords } from "@/lib/caption";
-import { emailEnabled } from "@/lib/email";
+import { complete, ownerDetails } from "@/lib/details";
+import { senderReady } from "@/lib/email";
 import { listLibrary } from "@/lib/library";
 import Editor from "./editor";
 import { ResultsView } from "./results-view";
@@ -65,13 +66,15 @@ export default async function AutomationPage(props: PageProps<"/automations/[id]
       cooldown_hours: 24,
     } as Automation);
 
+  const ready = Promise.all([ownerDetails(db()), senderReady()]).then(([d, sender]) => ({ details: complete(d), sender }));
+
   // Loads alongside: the editor doesn't wait for the results.
   const results = automation && (
     <Suspense fallback={<div className="card mx-auto flex h-96 max-w-3xl items-center justify-center text-muted" role="status" aria-label="Loading the results"><span className="spinner" /></div>}>
       <ResultsView a={automation} />
     </Suspense>
   );
-  return <Editor initial={initial} media={media} mediaError={mediaError} emailOn={emailEnabled()} library={await library} results={results} />;
+  return <Editor initial={initial} media={media} mediaError={mediaError} ready={await ready} library={await library} results={results} />;
 }
 
 /** "Reel: first words of the caption", cut between words. */

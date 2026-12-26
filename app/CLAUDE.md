@@ -2,7 +2,7 @@
 
 # Instagram comment-to-DM app (one owner, self-hosted)
 
-- **Not set up yet?** (`.env.local` is missing, or `node kit/setup.mjs check` reports FIX.) Follow `SETUP.md` from the top.
+- **Not set up yet?** (`.env.local` is missing, or `node kit/setup.mjs check` reports FIX.) Follow `SETUP.md` from the top. **"Connect my Instagram":** go on with Part 2 there.
 - The owner is probably not a developer: use short sentences, exact button names and one action at a time.
 - Never ask for passwords, tokens or secrets in the chat, never print `.env.local`, and never commit or upload it.
 - Flow engine: `src/lib/engine.ts` (what comes in), `engine-run.ts` (the steps and retries), `engine-send.ts`, `engine-data.ts`. Step types: `src/lib/types.ts`. Editor: `src/app/(dashboard)/automations/[id]/editor.tsx`, with the fields per step in `step-fields.tsx` and `steps.ts`.

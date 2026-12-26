@@ -6,7 +6,7 @@ export const STEP_INFO: Record<StepType, { label: string; icon: string; help: st
   opening_dm: { label: "First message", icon: "👋", help: "The DM they get right after the trigger. Instagram allows only this one message until the person taps a button that sends the next message, or replies." },
   message: { label: "Message", icon: "💬", help: "A message with or without a button." },
   deliver: { label: "Send the link", icon: "🎁", help: "A message whose button opens your link." },
-  follow_gate: { label: "Follow check", icon: "➕", help: "Checks if they follow you. If not, they get a button to your profile and a button to check again. They only get the next message once they follow you." },
+  follow_gate: { label: "Follow check", icon: "👀", help: "Checks if they follow you. If not, they get a button to your profile and a button to check again. They only get the next message once they follow you." },
   ask_email: { label: "Ask for email", icon: "📧", help: "Waits for them to type their email and asks again if it's not valid. Skipped if you already have it." },
   newsletter_optin: { label: "Ask permission to email", icon: "📬", help: "Asks if you may email them. Yes: they leave their email, and you can download it in Contacts. No: they get the link without leaving their email." },
   tag: { label: "Add tag", icon: "🏷️", help: "Tags the contact. They don't see this." },

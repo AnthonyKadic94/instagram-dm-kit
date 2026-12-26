@@ -508,3 +508,66 @@ assert.deepEqual([check.text, check.profile_button_label, check.confirm_button_l
 assert.ok([check.profile_button_label, check.confirm_button_label].every((t) => t.length <= 20), "fits on Instagram's buttons");
 
 console.log(`✅ all flow assertions passed (${calls.length} Instagram API calls simulated)`);
+
+/* ---- what has to be filled in under Settings before an automation can be turned on */
+{
+  const { missingSetup, complete, cleanDetails } = await import("../src/lib/details");
+  const asks = [{ type: "ask_email" }, { type: "deliver", send_email: true }] as any, noMail = [{ type: "ask_email" }, { type: "deliver", send_email: false }] as any;
+  assert.equal(missingSetup(directSteps(), { details: false, sender: false }), null, "straight in the DM needs nothing");
+  assert.equal(missingSetup(asks, { details: false, sender: true }), "details");
+  assert.equal(missingSetup(asks, { details: true, sender: false }), "sender");
+  assert.equal(missingSetup(noMail, { details: true, sender: false }), null, "only collecting emails needs no sender");
+  assert.equal(missingSetup(asks, { details: true, sender: true }), null);
+  assert.equal(complete(cleanDetails({ name: " Anna ", email: "A@B.co" })), true);
+  assert.equal(complete(cleanDetails({ name: "Anna" })), false);
+}
+
+/* ---- the phone preview says exactly what the real bot says */
+{
+  const { play } = await import("../src/app/(dashboard)/automations/[id]/play");
+  type A = import("../src/app/(dashboard)/automations/[id]/play").Answer;
+  const go: A = { do: "go" }, no: A = { do: "no" }, follow: A = { do: "follow" }, says = (text: string): A => ({ do: "text", text });
+  const permission = newStep("newsletter_optin"), ask = { ...newStep("ask_email"), allow_skip: true } as Step, deliver = newStep("deliver");
+  const opening = { type: "opening_dm", text: "Hey {first_name}!", button_label: "Send it", button_action: "next" } as Step;
+  const plain = { ...opening, button_action: "none" } as Step, more = { type: "message", text: "More, {name}?", button_action: "next", link_label: "Go on" } as Step;
+  const full = [newStep("follow_gate"), opening, permission, ask, deliver];
+  const chats: [string, Step[], boolean, A[], string?][] = [
+    ["taps without following, then follows", full, false, [go, go, follow, go, go, go, says("j@x.co")]],
+    ["already follows", full, true, [go, go, says("what?"), says("j@x.co")]],
+    ["no emails please", full, true, [go, no]],
+    ["skips the email", full, true, [go, go, no]],
+    ["never gives an email", full, true, [go, go, says("a"), says("b"), says("c"), says("d")]],
+    ["types instead of tapping", full, false, [says("hi"), follow, says("done"), says("ok"), says("sure"), says("skip")]],
+    ["keeps chatting without following", full, false, [says("1"), says("2"), says("3"), says("4"), go, follow, go]],
+    ["an unclear answer about emails", full, true, [go, says("maybe"), says("yes"), says("j@x.co")]],
+    ["no button in the first DM", [plain, more, deliver], false, [says("hello"), go]],
+    ["the first DM opens the link", [...directSteps(), more], false, [says("thanks")]],
+    ["permission after the email", [opening, ask, deliver, permission], false, [go, says("j@x.co"), go]],
+    ["started by a DM", [opening, more, deliver], false, [go], "dm_keyword"],
+    ["started by a DM, with a check", full, false, [go, follow, go, go, says("j@x.co")], "dm_keyword"],
+  ];
+  let n = 0;
+  for (const [name, steps, follower, answers, trigger = "comment"] of chats) {
+    const auto = { ...base, id: `play${++n}`, trigger_type: trigger, keywords: ["agent"], match_mode: "contains", media_id: trigger === "comment" ? "MP" : null, steps, resource_url: "https://x.y/z", resource_title: "the map", cooldown_hours: 0 };
+    tables.automations = [auto]; tables.contacts = []; tables.runs = [];
+    follows = follower;
+    const from = sends().length;
+    await processPayload(trigger === "comment" ? comment(`play-c${n}`, "agent", "USER1", "MP") : dm({ message: { mid: `play-m${n}`, text: "agent" } }));
+    // Instagram can't tell yet if someone who only commented follows; the preview treats "follows you" as someone it does know.
+    for (const [k, x] of answers.entries()) {
+      const run = tables.runs.at(-1)!;
+      if (x.do === "follow") follows = true;
+      else if (x.do === "text") await processPayload(dm({ message: { mid: `play-${n}-${k}`, text: x.text } }));
+      else if (x.do !== "link") await processPayload(postbackFor(x.do === "no" ? (run.waiting_for === "email" ? "SKIP_EMAIL" : "NL_NO") : { open: "OPEN", next: "NEXT", follow: "FOLLOWED", newsletter: "NL_YES" }[run.waiting_for as string]!));
+    }
+    const real = sends().slice(from).map(({ body: { message: m } }) => {
+      const t = m.attachment?.payload;
+      return [t?.text ?? m.text, ...(t?.buttons ?? m.quick_replies ?? []).map((b: any) => b.title)].join(" | ");
+    });
+    const shown = play(auto as any, follower, answers, () => "");
+    const preview = shown.items.flatMap((i) => (i.kind === "mine" ? [[i.text, ...[...(i.buttons ?? []), ...(i.chips ?? [])].map((b) => b.label)].join(" | ").replace("John Doe", "Jamie Fan").replace("john.doe", "fan").replace("John", "Jamie")] : []));
+    assert.deepEqual(preview, real, name);
+    assert.equal(shown.waiting?.for ?? null, tables.runs.at(-1)!.waiting_for ?? null, `${name}: waits for the same`);
+    assert.ok(real.length > 1, name);
+  }
+}

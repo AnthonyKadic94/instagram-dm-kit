@@ -14,6 +14,8 @@ import { redirect } from "next/navigation";
 import { requireOwner } from "@/lib/auth";
 import { authClient } from "@/lib/supabase/server";
 import { db } from "@/lib/supabase/admin";
+import { complete, MISSING, missingSetup, ownerDetails, saveDetails } from "@/lib/details";
+import { sendTestEmail, senderReady } from "@/lib/email";
 import { automationSchema, flowProblems, mediaIds, startsRight, type Automation } from "@/lib/types";
 import { archive, unarchive } from "@/lib/archive";
 import { fileUrl, libraryItem } from "@/lib/library";
@@ -67,6 +69,10 @@ export async function saveAutomation(id: string | null, json: string): Promise<{
   if (row.active) {
     const problem = problemText(row);
     if (problem) return { ok: false, error: `Can't go live yet. ${problem}` };
+    // One that is live already stays live: only turning it on asks for this.
+    const { data: before } = id ? await db().from("automations").select("active").eq("id", id).single() : { data: null };
+    const missing = before?.active ? null : await missingFor(row.steps);
+    if (missing) return { ok: false, error: `${missing}.` };
   }
   const wait = id ? await savedWait(db()) : await waitHours(db()); // one waiting time for all, from Settings
   if (wait !== null) row.cooldown_hours = wait;
@@ -98,11 +104,19 @@ export async function toggleAutomation(id: string, active: boolean): Promise<str
     const { data } = await db().from("automations").select("trigger_type, steps, resource_url, media_id").eq("id", id).single();
     const problem = data && problemText(data as Automation);
     if (problem) return `Can't go live yet. ${problem}`;
+    const missing = data && (await missingFor((data as Automation).steps));
+    if (missing) return `${missing}.`;
   }
   const { error } = await db().from("automations").update({ active, updated_at: new Date().toISOString() }).eq("id", id);
   if (active && !error) await unarchive(id);
   revalidatePath("/automations");
   return error?.message ?? null;
+}
+
+async function missingFor(steps: Automation["steps"]) {
+  const [details, sender] = await Promise.all([ownerDetails(db()), senderReady()]);
+  const m = missingSetup(steps, { details: complete(details), sender });
+  return m && MISSING[m].short;
 }
 
 function problemText(a: Parameters<typeof flowProblems>[0]) {
@@ -293,13 +307,14 @@ export async function saveSettings(formData: FormData) {
   const patch: Record<string, unknown> = {
     email_from: get("email_from"),
     email_reply_to: get("email_reply_to"),
-    brand_name: get("brand_name"),
     retention_days: Number(get("retention_days") || 730),
     global_pause: formData.get("global_pause") === "on",
     updated_at: new Date().toISOString(),
   };
   const { error } = await db().from("settings").update(patch).eq("id", 1);
   if (error) redirect(`/settings?error=${encodeURIComponent(`Not saved: ${error.message}`)}`);
+  const detailsError = await saveDetails(db(), { name: get("details_name"), email: get("details_email"), address: get("details_address") });
+  if (detailsError) redirect(`/settings?error=${encodeURIComponent(`Your details are not saved: ${detailsError}`)}`);
   const wait = cleanWait(get("wait_hours"));
   const waitError = wait === null ? null : await saveWait(db(), wait);
   if (waitError) redirect(`/settings?error=${encodeURIComponent(`Waiting time not saved: ${waitError}`)}`);
@@ -307,6 +322,13 @@ export async function saveSettings(formData: FormData) {
   revalidateTag(ig.IG_CACHE_TAG, { expire: 0 }); // new token or account: show it right away
   revalidatePath("/", "layout");
   redirect("/settings?saved=1");
+}
+
+/** Only to the owner's own login address. */
+export async function testEmail() {
+  const { email } = await requireOwner();
+  const problem = await sendTestEmail(email).catch((e) => String(e));
+  redirect(problem ? `/settings?error=${encodeURIComponent(`The test email wasn't sent: ${problem}`)}` : "/settings?tested=1");
 }
 
 export async function subscribeWebhooks() {

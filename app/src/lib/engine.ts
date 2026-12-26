@@ -5,6 +5,7 @@ import { fill } from "./variables";
 import { matchesKeyword } from "./keywords";
 import { checkFollow, claimAdvance, loadRun, logMessage, profileIsOld, refreshProfile, settings, track, upsertContact, vars, type WithCustom } from "./engine-data";
 import { sendFollowGate, sendText } from "./engine-send";
+import { extractEmail, MAX_TRIES, saysNo, saysSkip, saysYes } from "./replies";
 import { executeRun } from "./engine-run";
 import { buttonAction, mediaIds, nextNumber, type Automation, type Contact, type Run } from "./types";
 
@@ -224,7 +225,6 @@ async function handleFreeText(run: Run, text: string, contact: Contact): Promise
   if (!loaded) return false;
   const step = loaded.automation.steps[run.step_index];
   if (!step) return false;
-  const lower = text.toLowerCase();
 
   switch (run.waiting_for) {
     case "open":
@@ -233,13 +233,13 @@ async function handleFreeText(run: Run, text: string, contact: Contact): Promise
       return handleAction(run.id, "NEXT", contact).then(() => true);
     case "follow":
       // Someone who keeps chatting without following isn't asked again and again; the button keeps working.
-      if (run.attempts >= 3 && !(await checkFollow(contact))) return false;
+      if (run.attempts >= MAX_TRIES && !(await checkFollow(contact))) return false;
       return handleAction(run.id, "FOLLOWED", contact).then(() => true);
     case "email": {
       const email = extractEmail(text);
       if (!email) {
-        if (step.type === "ask_email" && step.allow_skip && /^(skip|no|nope|nein)\b/i.test(lower)) return handleAction(run.id, "SKIP_EMAIL", contact).then(() => true);
-        if (run.attempts >= 3) {
+        if (step.type === "ask_email" && step.allow_skip && saysSkip(text)) return handleAction(run.id, "SKIP_EMAIL", contact).then(() => true);
+        if (run.attempts >= MAX_TRIES) {
           // give up asking; continue without email
           await claimAdvance(run);
           await executeRun(run.id);
@@ -256,16 +256,11 @@ async function handleFreeText(run: Run, text: string, contact: Contact): Promise
       return true;
     }
     case "newsletter":
-      if (/^(y|yes|ja|yep|yeah|sure|ok|okay|please|si|oui)\b/i.test(lower)) return handleAction(run.id, "NL_YES", contact).then(() => true);
-      if (/^(n|no|nope|nein|nah|non|later|maybe later|not now)\b/i.test(lower)) return handleAction(run.id, "NL_NO", contact).then(() => true);
+      if (saysYes(text)) return handleAction(run.id, "NL_YES", contact).then(() => true);
+      if (saysNo(text)) return handleAction(run.id, "NL_NO", contact).then(() => true);
       return false;
   }
   return false;
-}
-
-export function extractEmail(text: string) {
-  const m = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
-  return m ? m[0].toLowerCase() : null;
 }
 
 async function handleAction(runId: string, action: string, contact: Contact) {

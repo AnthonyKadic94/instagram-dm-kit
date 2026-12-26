@@ -24,7 +24,7 @@ Did the person give you this zip or folder without a question? Then they want th
 ## What you do yourself
 
 1. **Log in to Vercel** (or sign up) and accept the terms for the free database.
-2. **Fill in one page:** your email, a password and your Instagram name.
+2. **Choose an email and a password** for your app. Now your app is online and you can open it.
 3. **Log in to Meta** and approve what Claude sets up there.
 4. **Copy one code** from Meta into a page Claude opens, and paste one that Claude copies for you.
 5. **Click "Connect Instagram"** in your new app and log in.
