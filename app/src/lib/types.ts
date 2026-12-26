@@ -333,7 +333,7 @@ export function draftStep(input: unknown): Step | null {
     const key = path.at(-1);
     if (!at || key === undefined || !["string", "number"].includes(typeof at[key])) return null;
     const own = at[key];
-    at[key] = typeof own === "number" ? 1 : "https://x.co"; // passes as a text, a name and a link, but not as an id
+    at[key] = typeof own === "number" ? 1 : "https://a"; // passes as a text, a name and a link, but not as an id
     undo.push(() => {
       let to = filled.data as unknown as Record<PropertyKey, unknown>;
       for (const k of path.slice(0, -1)) to = to[k] as typeof to;

@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import john from "./john-doe.jpg";
 import { fill as fillIn, personVars } from "@/lib/variables";
 import { afterChoice, buttonAction, choices, firstDm, hasLink, pathChoices, splits, stepsAfter, textLimit, textSize, type Automation, type Step } from "@/lib/types";
+import { Private } from "@/components/private";
 import { Segmented } from "@/components/segmented";
 import { answersUntil, buttonsOf, PERSON, play, type Answer, type Button, type Item } from "./play";
 
@@ -85,7 +86,14 @@ function conversation(a: Automation, host: (url: string | null) => string, follo
   return out;
 }
 
-const site = (url: string | null) => url?.replace(/^https?:\/\/(www\.)?/i, "").split(/[/?#]/)[0] || "your link (not filled in yet)";
+/** A line between the messages. With "Hide sensitive data" on, only the site of a link shows; its eye shows the rest. */
+function Note({ text }: { text: string }) {
+  const opens = text.lastIndexOf(" opens "), at = opens < 0 ? -1 : text.indexOf("/", opens);
+  return at < 0 ? text : <>{text.slice(0, at)}<Private>{text.slice(at)}</Private></>;
+}
+
+/** The whole link, so it is clear which page opens. */
+const site = (url: string | null) => url?.trim().replace(/^https?:\/\//i, "").replace(/\/$/, "") || "your link (not filled in yet)";
 
 /**
  * iPhone 17 Pro, in points (1 pt = 1 px here). Screen: 2622 x 1206 pixels at 3x = 874 x 402.
@@ -103,7 +111,7 @@ const line = (d: string, size = 24, width = 1.9) => (
  * phone; on a narrower screen the whole phone is scaled down as one picture. Longer chats scroll inside the phone.
  */
 export function ChatPreview({ a, names, keyword }: { a: Automation; names: Record<string, string>; keyword: string }) {
-  const host = (url: string | null) => (url && names[url] ? `“${names[url]}”` : site(url));
+  const host = (url: string | null) => (url && names[url] ? `“${names[url]}” (${site(url)})` : site(url));
   const [follower, setFollower] = useState(false);
   const checks = a.steps.some((s) => s.type === "follow_gate");
   const follows = checks && follower;
@@ -187,7 +195,7 @@ export function ChatPreview({ a, names, keyword }: { a: Automation; names: Recor
               <div className="flex flex-col gap-2 px-3 pb-4" aria-live={played ? "polite" : undefined}>
                 {items.map((m, i) =>
                   m.kind === "note" ? (
-                    <p key={i} className="mx-auto max-w-[300px] break-words py-1.5 text-center text-[12px] text-[#8e8e8e]">{m.text}</p>
+                    <p key={i} className="mx-auto max-w-[300px] py-1.5 [overflow-wrap:anywhere] text-center text-[12px] text-[#8e8e8e]"><Note text={m.text} /></p>
                   ) : m.kind === "theirs" ? (
                     <div key={i} className="flex items-end gap-2">
                       {avatar(28)}

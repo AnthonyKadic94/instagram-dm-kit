@@ -73,7 +73,7 @@ function Line({ nodes, path, ...p }: Props & { nodes: Node[]; path?: string }) {
 const Between = ({ children }: { children: ReactNode }) => <p className="py-1 text-center text-[13px] font-medium text-muted">{children}</p>;
 
 /** One message. Closed it shows the start of the text and the buttons; a tap on it opens it. */
-function Card({ steps, i, opened, onToggle, body, problem, onSteps, onRemove }: Props & { i: number }) {
+export function Card({ steps, i, opened, onToggle, body, problem, onSteps, onRemove, bare }: Pick<Props, "steps" | "opened" | "onToggle" | "body" | "problem" | "onSteps" | "onRemove"> & { i: number; /** In the drawing: the card around it is already there. */ bare?: boolean }) {
   const s = steps[i], id = s.id ?? String(i);
   const isOpen = opened.has(id);
   const wrong = problem(i);
@@ -88,7 +88,7 @@ function Card({ steps, i, opened, onToggle, body, problem, onSteps, onRemove }: 
     </div>
   );
   return (
-    <div className={`card @container ${wrong && !isOpen ? "ring-2 ring-orange/60" : ""}`}>
+    <div className={`${bare ? "" : "card"} @container ${wrong && !isOpen ? "ring-2 ring-orange/60" : ""}`}>
       <div className="flex items-center gap-2 p-4 @md:px-5">
         <button type="button" aria-expanded={isOpen} title={STEP_INFO[s.type].help} onClick={() => onToggle(id)} className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left">
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-fill text-lg">{STEP_INFO[s.type].icon}</span>

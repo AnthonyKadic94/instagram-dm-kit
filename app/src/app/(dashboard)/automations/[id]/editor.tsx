@@ -39,7 +39,7 @@ export default function Editor({ initial, media, mediaError, ready, library, res
   /** A change that would also take away the messages below a button: that is asked first. */
   const [askLost, setAskLost] = useState<{ steps: Step[]; count: number } | null>(null);
   const [visual, setVisual] = useState(startVisual); // part 3 as a drawing instead of cards below each other
-  const [editing, setEditing] = useState<string | null>(null); // the message that is open on top of the drawing
+  const [editing, setEditing] = useState<string | null>(null); // the message that is open in the drawing
   const [keywords, setKeywords] = useState(initial.keywords.join(", "));
   const [error, setError] = useState<string | null>(null);
   const { saved, changed, begin } = useEdits();
@@ -81,7 +81,7 @@ export default function Editor({ initial, media, mediaError, ready, library, res
     const fresh = steps.filter((s) => !a.steps.some((x) => x.id === s.id));
     if (fresh.length === 1) { // a new message opens at once
       setOpened((o) => new Set(o).add(fresh[0].id!));
-      if (visual) setEditing((open) => open ?? fresh[0].id!);
+      if (visual) setEditing(fresh[0].id!);
     }
     set("steps", steps);
   };
@@ -337,7 +337,6 @@ export default function Editor({ initial, media, mediaError, ready, library, res
     );
   };
   const problem = (i: number) => problems.find((p) => p.step === i)?.message ?? (i === askFirst ? "Ask for permission to email first." : undefined);
-  const edited = visual && editing ? a.steps.findIndex((s) => s.id === editing) : -1;
   const showAs = (v: "list" | "visual") => {
     setVisual(v === "visual");
     setEditing(null);
@@ -505,7 +504,7 @@ export default function Editor({ initial, media, mediaError, ready, library, res
           <Segmented small label="Show the conversation as" value={visual ? "visual" : "list"} onChange={showAs} options={[{ id: "list", label: "List" }, { id: "visual", label: "Visual" }]} />
           {!visual && a.steps.length > 1 && <button type="button" className="btn btn-sm ml-auto" onClick={() => setOpened(new Set(allOpen ? [] : a.steps.map((s) => s.id!)))}>{allOpen ? "Close all" : "Open all"}</button>}
         </div>
-        {visual ? <FlowMap steps={a.steps} trigger={a.trigger_type} start={startText} problem={problem} addable={addableAt} onAdd={addAt} onOpen={setEditing} /> : <Flow
+        {visual ? <FlowMap steps={a.steps} trigger={a.trigger_type} start={startText} problem={problem} addable={addableAt} onAdd={addAt} opened={editing} onOpen={setEditing} body={body} onSteps={(steps) => set("steps", steps)} onRemove={(i) => { setEditing(null); void remove(i, null); }} /> : <Flow
           steps={a.steps} trigger={a.trigger_type} opened={opened} body={body} problem={problem}
           onToggle={(id) => setOpened((o) => { const n = new Set(o); if (!n.delete(id)) n.add(id); return n; })}
           onSteps={(steps) => set("steps", steps)} onRemove={remove} addable={addableOn} onAdd={addOn}
@@ -563,10 +562,6 @@ export default function Editor({ initial, media, mediaError, ready, library, res
         </button>
         <button type="button" className="btn-danger" disabled={pending} onClick={() => guard.exit && guard.leave(guard.exit)}>Leave without saving</button>
         <button type="button" className="btn" disabled={pending} onClick={guard.stay}>Keep editing</button>
-      </Popup>
-      <Popup open={edited >= 0} onCancel={() => setEditing(null)} title={edited >= 0 ? `${edited + 1}. ${STEP_INFO[a.steps[edited].type].label}` : ""} text={edited >= 0 ? STEP_INFO[a.steps[edited].type].help : ""} body={edited >= 0 && body(edited)}>
-        <button type="button" className="btn-primary" onClick={() => setEditing(null)}>Done</button>
-        <button type="button" className="btn-danger" onClick={() => { setEditing(null); void remove(edited, null); }}>Remove this message</button>
       </Popup>
       <Popup open={!!askLost} onCancel={() => setAskLost(null)} title={askLost?.count === 1 ? "Remove 1 message too?" : `Remove ${askLost?.count ?? 0} messages too?`} text={`${askLost?.count === 1 ? "The message" : "The messages"} on the path below will be removed as well.`}>
         <button type="button" className="btn-danger" onClick={() => { if (askLost) set("steps", askLost.steps); setAskLost(null); }}>Remove</button>
