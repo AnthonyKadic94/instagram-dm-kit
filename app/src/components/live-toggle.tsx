@@ -1,30 +1,42 @@
 "use client";
 
-import { useOptimistic, useTransition } from "react";
+import { useOptimistic, useRef, useState, useTransition } from "react";
+import { nudge } from "@/lib/nudge";
 
 /** iOS switch that flips instantly and saves in the background (optimistic). */
-export function LiveToggle({ active, action, label = "Live", bare }: { /** Only the switch, no word. */ bare?: boolean; active: boolean; action: (next: boolean) => Promise<string | null>; label?: string }) {
+export function LiveToggle({ active, action, label = "Live", bare, first }: { /** Only the switch, no word. */ bare?: boolean; active: boolean; action: (next: boolean) => Promise<string | null>; label?: string; /** What has to happen before it can be turned on. */ first?: string }) {
   const [on, setOn] = useOptimistic(active);
   const [pending, start] = useTransition();
+  const [tried, setTried] = useState(false);
+  const box = useRef<HTMLInputElement>(null);
+  const blocked = tried && !!first && !on;
   return (
-    <label className="flex shrink-0 cursor-pointer items-center gap-2 text-[13px] font-medium text-muted">
-      {pending ? <span className="spinner h-3 w-3" /> : null}
-      {!bare && (on ? <span className="text-ink">{label}</span> : "Off")}
-      <input
-        type="checkbox"
-        role="switch"
-        className="switch"
-        checked={on}
-        aria-label={label}
-        onChange={(e) => {
-          const next = e.target.checked;
-          start(async () => {
-            setOn(next);
-            const problem = await action(next);
-            if (problem) alert(problem);
-          });
-        }}
-      />
-    </label>
+    <span className="flex shrink-0 flex-col items-end gap-1.5">
+      <label className="flex cursor-pointer items-center gap-2 text-[13px] font-medium text-muted">
+        {pending ? <span className="spinner h-3 w-3" /> : null}
+        {!bare && (on ? <span className="text-ink">{label}</span> : "Off")}
+        <input
+          ref={box}
+          type="checkbox"
+          role="switch"
+          className={`switch ${blocked ? "!bg-red" : ""}`}
+          checked={on}
+          aria-label={label}
+          onChange={(e) => {
+            const next = e.target.checked;
+            if (next && first) {
+              setTried(true);
+              return nudge(box.current);
+            }
+            start(async () => {
+              setOn(next);
+              const problem = await action(next);
+              if (problem) alert(problem);
+            });
+          }}
+        />
+      </label>
+      {blocked && <span role="alert" className="text-[13px] font-medium text-red">{first}</span>}
+    </span>
   );
 }

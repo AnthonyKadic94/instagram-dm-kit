@@ -107,7 +107,7 @@ export function buildFunnels(a: Pick<Automation, "trigger_type" | "steps" | "mat
       ],
     };
   };
-  return [make("", fixed.length ? posts : [...new Set([...allPosts, ...seen])]), ...posts.map((id) => make(id, [id]))];
+  return [make("", comment && a.media_id ? posts : [...new Set([...allPosts, ...seen])]), ...posts.map((id) => make(id, [id]))];
 }
 
 const GENERAL: Record<string, string> = { start: "Commented", opened: "Answered the DM", link: "Clicked the link" };
@@ -136,7 +136,10 @@ function merge(key: string, list: Funnel[], views: Stage | undefined): Funnel {
  */
 export function together<T extends { funnels: Funnel[]; comment: boolean; anyPost?: boolean }>(automations: T[]): { funnels: Funnel[]; comment: boolean } {
   const comment = automations.some((a) => a.comment);
-  const list = comment ? automations.filter((a) => a.comment) : automations;
+  const onReels = automations.filter((a) => a.comment);
+  // A draft that never had a reel has nothing to add up, and its steps would only hide steps the others share.
+  const started = onReels.filter((a) => a.anyPost || a.funnels.length > 1);
+  const list = started.length ? started : comment ? onReels : automations;
   const viewsOf = (f?: Funnel) => f?.stages.find((s) => s.key === "views");
   const byReel = new Map<string, Funnel[]>();
   for (const f of list.flatMap((a) => a.funnels)) if (f.key) byReel.set(f.key, [...(byReel.get(f.key) ?? []), f]);

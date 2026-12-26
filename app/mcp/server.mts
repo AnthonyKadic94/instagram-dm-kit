@@ -10,7 +10,7 @@ import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { automationPatch, automationSchema, defaultSteps, flowProblems, stepSchema, type Automation } from "../src/lib/types";
+import { automationPatch, automationSchema, defaultSteps, flowProblems, NO_REEL, stepSchema, type Automation } from "../src/lib/types";
 import { waitHours } from "../src/lib/wait";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -62,7 +62,7 @@ server.registerTool(
       name: z.string(),
       keywords: z.array(z.string()).describe("e.g. ['agent'] – matched as whole words, case-insensitive"),
       trigger_type: z.enum(["comment", "dm_keyword", "story_reply", "ref_link"]).default("comment"),
-      media_id: z.string().optional().describe("Instagram media id to limit to one post/reel, or several ids separated by commas to run on all of them; omit for any post. Use list_posts to find ids."),
+      media_id: z.string().optional().describe("Instagram media id to limit to one post/reel, or several ids separated by commas to run on all of them; omit for any post. For a post that isn't online yet use 'none': a draft that can't be turned on until a post is chosen. Use list_posts to find ids."),
       resource_title: z.string().optional(),
       resource_url: z.string().optional(),
       email_subject: z.string().optional(),
@@ -118,7 +118,7 @@ server.registerTool(
   "set_automation_active",
   { description: "Turn an automation on or off.", inputSchema: { id: z.string(), active: z.boolean() } },
   async ({ id, active }) => {
-    const { data: a, error: notFound } = await db.from("automations").select("trigger_type,steps,resource_url").eq("id", id).single();
+    const { data: a, error: notFound } = await db.from("automations").select("trigger_type,steps,resource_url,media_id").eq("id", id).single();
     if (notFound) return fail(notFound.message);
     const problem = active && flowProblems(a as Automation)[0];
     if (problem) return fail(problem.message);
@@ -193,6 +193,7 @@ async function creds() {
 }
 
 async function mediaInfo(id: string) {
+  if (id === NO_REEL) return { media_id: id, media_caption: null, media_permalink: null, media_thumbnail: null };
   try {
     const { token } = await creds();
     const res = await fetch(`https://graph.facebook.com/${process.env.META_GRAPH_VERSION || "v27.0"}/${id.split(",")[0].trim()}?fields=caption,permalink,thumbnail_url,media_url`, { headers: { Authorization: `Bearer ${token}` } });

@@ -11,9 +11,10 @@ const day = (t: string) => new Date(t).toLocaleDateString("en-GB", { timeZone: T
 
 /**
  * Row of posts. One post: it sits in the centre, larger, with its caption underneath.
- * Several posts: every tap adds or removes one, and the number of chosen ones is underneath. Empty value = any post.
+ * Several posts: every tap adds or removes one, and the number of chosen ones is underneath.
+ * Tapping a chosen post again lets it go, so there can be none: the automation is then a draft. "Any post" is a choice of its own.
  */
-export function PostPicker({ posts, value: ids, onPick }: { posts: PickablePost[]; value: string[]; onPick: (ids: string[]) => void }) {
+export function PostPicker({ posts, value: ids, any, onPick, onAny }: { posts: PickablePost[]; value: string[]; /** Runs on every post. */ any: boolean; onPick: (ids: string[]) => void; onAny: () => void }) {
   const [multi, setMulti] = useState(ids.length > 1);
   const parked = useRef<string[]>([]); // the full selection, for when multi-select is switched back on
   const value = ids[0] ?? null;
@@ -31,9 +32,8 @@ export function PostPicker({ posts, value: ids, onPick }: { posts: PickablePost[
   }, [value, multi]);
 
   const pick = (id: string) => {
-    if (!multi) return onPick([id]);
-    if (!ids.includes(id)) return onPick([...ids, id]);
-    if (ids.length > 1) onPick(ids.filter((x) => x !== id)); // the last one stays: "any post" is its own tile
+    if (ids.includes(id)) return onPick(ids.filter((x) => x !== id));
+    onPick(multi ? [...ids, id] : [id]);
   };
   const switchMulti = (on: boolean) => {
     if (on) {
@@ -68,14 +68,14 @@ export function PostPicker({ posts, value: ids, onPick }: { posts: PickablePost[
         </div>
       </div>
       {/* on a phone, half-width padding on both sides lets the first and last post reach the centre too */}
-      <div ref={row} role={multi ? "group" : "radiogroup"} aria-label="On which post?" className="no-scrollbar relative -mx-5 flex gap-2 overflow-x-auto px-[calc(50%-48px)] pb-8 pt-10 md:-mx-7 md:px-7">
-        <button type="button" role={multi ? "checkbox" : "radio"} aria-checked={!value} onClick={() => onPick([])} className={`${tile(!value)} text-[13px] font-medium ${!value ? "bg-ink text-on-ink" : "bg-fill text-ink"}`}>
+      <div ref={row} role="group" aria-label="On which post?" className="no-scrollbar relative -mx-5 flex gap-2 overflow-x-auto px-[calc(50%-48px)] pb-8 pt-10 md:-mx-7 md:px-7">
+        <button type="button" role="checkbox" aria-checked={any} onClick={() => (any ? onPick([]) : onAny())} className={`${tile(any)} text-[13px] font-medium ${any ? "bg-ink text-on-ink" : "bg-fill text-ink"}`}>
           Any post
           <br />
           or reel
         </button>
         {posts.map((p) => (
-          <button type="button" role={multi ? "checkbox" : "radio"} aria-checked={ids.includes(p.id)} aria-label={p.caption?.slice(0, 80) || "Post without a caption"} key={p.id} onClick={() => pick(p.id)} className={`${tile(ids.includes(p.id))} bg-fill`}>
+          <button type="button" role="checkbox" aria-checked={ids.includes(p.id)} aria-label={p.caption?.slice(0, 80) || "Post without a caption"} key={p.id} onClick={() => pick(p.id)} className={`${tile(ids.includes(p.id))} bg-fill`}>
             {p.image && <img src={p.image} alt="" loading="lazy" className="h-full w-full object-cover" />}
             {multi && ids.includes(p.id) && (
               <span className="absolute right-1.5 top-1.5 grid h-6 w-6 place-items-center rounded-full bg-ink text-on-ink">
@@ -107,7 +107,7 @@ export function PostPicker({ posts, value: ids, onPick }: { posts: PickablePost[
             )}
           </>
         ) : (
-          <p className="text-center text-[15px] text-muted">Works on every post and reel, including new ones.</p>
+          <p className="text-center text-[15px] text-muted">{any ? "Works on every post and reel, including new ones." : "No reel selected. Save it as a draft now, and select the reel once it is online."}</p>
         )}
       </div>
       )}

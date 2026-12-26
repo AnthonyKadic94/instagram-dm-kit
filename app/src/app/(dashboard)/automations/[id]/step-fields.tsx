@@ -173,12 +173,6 @@ export function StepFields({ variables, step, a, next, nextNumber, showEmail, ow
             <ButtonText label="Text on the button" className="!bg-tint/80" value={step.button_label} onChange={(button_label) => onChange({ button_label })} />
             {linkField()}
             {noteBelow(a.resource_url || null) && <p className="text-[13px] text-muted">{noteBelow(a.resource_url || null)}</p>}
-            {showEmail && (
-              <label className="flex items-center justify-between gap-3 text-[15px]">
-                Also email it to them
-                <input type="checkbox" role="switch" className="switch" checked={step.send_email} onChange={(e) => onChange({ send_email: e.target.checked })} />
-              </label>
-            )}
           </div>
           </Beside>
         </SideBySide>

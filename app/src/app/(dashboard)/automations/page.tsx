@@ -5,7 +5,7 @@ import { LiveToggle } from "@/components/live-toggle";
 import { SubmitButton } from "@/components/submit-button";
 import { db } from "@/lib/supabase/admin";
 import { listMedia, type IgMedia } from "@/lib/instagram";
-import { mediaIds, type Automation } from "@/lib/types";
+import { mediaIds, needsReel, REEL_FIRST, type Automation } from "@/lib/types";
 import { perAutomation } from "@/lib/stats";
 import { duplicateAutomation, toggleAutomation } from "../actions";
 import { BinButton } from "@/components/remove-automation";
@@ -68,10 +68,10 @@ export default async function Automations() {
               key={a.id}
               id={a.id}
               title={<CardTitle id={a.id} name={a.name} />}
-              corner={<LiveToggle active={a.active} action={toggleAutomation.bind(null, a.id)} bare />}
+              corner={<LiveToggle active={a.active} action={toggleAutomation.bind(null, a.id)} first={needsReel(a) ? REEL_FIRST : undefined} bare />}
               covers={covers}
-              symbol={SYMBOL[a.trigger_type]}
-              about={`Edit ${a.name}. ${when(a)}. ${gets(a)}.`}
+              symbol={needsReel(a) ? <span className="text-[13px] font-medium text-muted">Draft</span> : SYMBOL[a.trigger_type]}
+              about={`Edit ${a.name}. ${needsReel(a) ? "Draft, no reel selected yet. " : ""}${when(a)}. ${gets(a)}.`}
               word={word(a)}
               stats={[
                 { label: "Triggered", value: Number(s.triggered || 0) },

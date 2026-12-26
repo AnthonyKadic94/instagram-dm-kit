@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useTransition, type ReactNode } from "reac
 import { flushSync } from "react-dom";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { buttonAction, directSteps, EMAIL_TEXTS, flowProblems, mediaIds, missingPermission, opensWithLink, type Automation, type Step, type StepType } from "@/lib/types";
+import { buttonAction, directSteps, EMAIL_TEXTS, flowProblems, mediaIds, missingPermission, needsReel, NO_REEL, opensWithLink, REEL_FIRST, type Automation, type Step, type StepType } from "@/lib/types";
 import type { IgMedia } from "@/lib/instagram";
 import type { LibraryEntry } from "@/lib/library-items";
 import { saveAutomation, toggleAutomation } from "../../actions";
@@ -13,6 +13,7 @@ import { RemovePopup } from "@/components/remove-automation";
 import { Popup } from "@/components/popup";
 import { DrawnCheck } from "@/components/saved";
 import { foldAway } from "@/lib/fold";
+import { nudge } from "@/lib/nudge";
 import { PencilIcon } from "@/components/pencil-icon";
 import { Segmented } from "@/components/segmented";
 import { PostPicker, type PickablePost } from "./post-picker";
@@ -34,6 +35,9 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
   const [items, setItems] = useState(library); // grows when something is added from here
   const nameField = useRef<HTMLTextAreaElement>(null);
   const [askDelete, setAskDelete] = useState(false);
+  const liveSwitch = useRef<HTMLLabelElement>(null);
+  const turnOn = useRef<HTMLButtonElement>(null);
+  const [reelFirst, setReelFirst] = useState(false); // tried to turn it on without a reel
   const [showResults, setShowResults] = useState(false); // same page, so unsaved changes stay
   const [justSaved, setJustSaved] = useState(false);
   useEffect(() => {
@@ -110,7 +114,7 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
         swapFirst({ ...first, ...(untouched ? EMAIL_TEXTS.opening : {}), button_action: "next" });
       }
       if (!steps.some((s) => s.type === "deliver")) steps.push(p.deliver ?? newStep("deliver"));
-      steps = steps.map((s) => (s.type === "deliver" ? { ...s, send_email: true } : s));
+      steps = steps.map((s) => (s.type === "deliver" ? { ...s, send_email: emailOn } : s));
       // First permission, then the address. Whatever was there before the switch comes back in its own order.
       const email = p.email.some((s) => s.type === "ask_email") ? p.email : [newStep("newsletter_optin"), newStep("ask_email")];
       const upToAsk = email.findIndex((s) => s.type === "ask_email") + 1;
@@ -131,7 +135,16 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
     set("steps", steps);
   }
 
+  const draft = needsReel(a);
   function save(activate?: boolean, then?: () => void) {
+    if (draft && (activate ?? a.active)) {
+      guard.stay();
+      setReelFirst(true);
+      nudge(liveSwitch.current);
+      nudge(turnOn.current);
+      return;
+    }
+    setReelFirst(false);
     setError(null);
     setDiscarded(null);
     const markSaved = begin();
@@ -171,10 +184,10 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
     if (posts.some((p) => p.id === id)) return;
     posts.push(i ? { id, permalink: "" } : { id, caption: initial.media_caption || undefined, permalink: initial.media_permalink || "", image: initial.media_thumbnail || undefined });
   });
-  const pickMedia = (ids: string[]) => {
+  const pickMedia = (ids: string[], any = false) => {
     const m = posts.find((x) => x.id === ids[0]);
     changed();
-    setA((p) => ({ ...p, media_id: ids.join(",") || null, media_permalink: m?.permalink || null, media_caption: m?.caption ?? null, media_thumbnail: m?.image ?? null }));
+    setA((p) => ({ ...p, media_id: ids.join(",") || (any ? null : NO_REEL), media_permalink: m?.permalink || null, media_caption: m?.caption ?? null, media_thumbnail: m?.image ?? null }));
   };
   const usesName = JSON.stringify([a.steps, a.public_replies]).includes("{resource_title}");
   const firstLink = a.steps.findIndex((s) => buttonAction(s) === "link");
@@ -188,6 +201,9 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
     ...(a.steps.slice(0, i).some((s) => s.type === "ask_email") ? [{ code: "email", label: "Email address" }] : []),
     ...(delivery === "email" || usesName ? [{ code: "resource_title", label: "Name of the file or link" }] : []),
   ];
+  // "Also email it" belongs to the message that sends the link; it is shown in part 2, where the email itself is written.
+  const mails = a.steps.some((s) => s.type === "deliver" && s.send_email);
+  const setMails = (on: boolean) => set("steps", a.steps.map((s) => (s.type === "deliver" ? { ...s, send_email: on } : s)));
   const linkFirst = opensWithLink(a);
   const askFirst = missingPermission(a.steps);
   const addable = (Object.keys(STEP_INFO) as StepType[]).filter((t) => (t !== "newsletter_optin" || askFirst >= 0 || delivery === "email") && (t !== "ask_email" || !a.steps.some((s) => s.type === "ask_email")) && (t !== "follow_gate" || !a.steps.some((s) => s.type === "follow_gate")) && (t !== "opening_dm" || !a.steps.some((s) => s.type === "opening_dm")));
@@ -219,6 +235,8 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
     </p>
   ));
 
+  const blocked = reelFirst && draft; // gone as soon as a reel is chosen
+
   return (
     <div className="mx-auto max-w-[1040px] space-y-10 pb-44">
       <div className="space-y-5">
@@ -236,10 +254,13 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
         <button type="button" aria-label="Rename this automation" title="Rename" className="btn mt-1 h-9 w-9 shrink-0 bg-tint/70 !p-0" onClick={() => nameField.current?.select()}><PencilIcon /></button>
         </div>
         <div className="flex shrink-0 items-center gap-3">
-        <label className={`flex h-[46px] min-w-0 flex-1 cursor-pointer items-center justify-between gap-4 rounded-full pl-5 pr-2.5 shadow-[0_6px_22px_rgba(20,21,23,0.08)] transition active:scale-[0.98] md:w-auto ${a.active ? "bg-green/40" : "bg-tint/80"}`}>
-          <span className="text-[17px] font-semibold">{pending ? "Saving…" : a.active ? "Live" : "Off"}</span>
-          <input type="checkbox" role="switch" aria-label="Automation is live" className="switch" checked={a.active} disabled={pending} onChange={() => save(!a.active)} />
+        <div className="relative min-w-0 flex-1">
+        <label ref={liveSwitch} className={`flex h-[46px] min-w-0 cursor-pointer items-center justify-between gap-4 rounded-full pl-5 pr-2.5 shadow-[0_6px_22px_rgba(20,21,23,0.08)] transition active:scale-[0.98] md:w-auto ${blocked ? "bg-red/20 text-red ring-2 ring-red" : a.active ? "bg-green/40" : "bg-tint/80"}`}>
+          <span className="text-[17px] font-semibold">{pending ? "Saving…" : a.active ? "Live" : draft ? "Draft" : "Off"}</span>
+          <input type="checkbox" role="switch" aria-label="Automation is live" className="switch" checked={a.active} disabled={pending} aria-describedby={blocked ? "reel-first" : undefined} onChange={() => save(!a.active)} />
         </label>
+        {blocked && <p id="reel-first" role="alert" className="mt-2 whitespace-nowrap pl-5 text-[14px] font-medium text-red md:absolute md:left-0 md:top-full">{REEL_FIRST}</p>}
+        </div>
         {results && (
           <button type="button" className={VIEW_BUTTON} onClick={() => { if (!showResults) router.refresh(); setShowResults(!showResults); }}>
             {showResults ? "Edit automation" : "See results"}
@@ -296,7 +317,7 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
         {a.trigger_type === "comment" && (
           <div>
             {mediaError && <p className="mb-2 rounded-2xl bg-orange/15 px-4 py-3 text-sm text-ink">Couldn&apos;t load your posts ({mediaError}). Connect Instagram in Settings.</p>}
-            <PostPicker posts={posts} value={mediaIds(a)} onPick={pickMedia} />
+            <PostPicker posts={posts} value={mediaIds(a)} any={!a.media_id} onPick={(ids) => pickMedia(ids)} onAny={() => pickMedia([], true)} />
           </div>
         )}
 
@@ -320,10 +341,19 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
           <Segmented label="How do they get it?" value={delivery} onChange={switchDelivery} options={[{ id: "direct", label: "Straight in the DM" }, { id: "email", label: "Ask for their email first" }]} />
         </div>
         {/* Direct: the link lives in the button (part 3). Email: the DM and the email share it, so it is asked here. */}
+        {delivery === "email" && a.steps.some((s) => s.type === "deliver") && (
+          <label className="inset flex min-h-11 w-full max-w-md cursor-pointer items-center justify-between gap-4 px-4 py-2.5 text-[15px] font-medium">
+            <span>
+              Also send it by email
+              <span className="block text-[13px] font-normal text-muted">{mails ? "They get the link in the DM and in their inbox." : "They only get the link in the DM. You still collect their email."}</span>
+            </span>
+            <input type="checkbox" role="switch" className="switch" checked={mails} onChange={(e) => setMails(e.target.checked)} />
+          </label>
+        )}
         {(delivery === "email" || usesName) && <div className="grid gap-4 md:grid-cols-2">
           {delivery === "email" && (
             <div>
-              <label className="label" htmlFor="res-url">File or link they get, in the DM and in the email</label>
+              <label className="label" htmlFor="res-url">File or link they get{mails ? ", in the DM and in the email" : " in the DM"}</label>
               <LibraryLink id="res-url" className="input" value={a.resource_url || ""} placeholder="https://…" items={items} onItem={(i) => setItems((l) => [i, ...l.filter((x) => x.id !== i.id)])} onChange={(v) => set("resource_url", v)} />
             </div>
           )}
@@ -331,7 +361,7 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
             <label className="label" htmlFor="res-name">Name (fills in {"{resource_title}"} in your texts)</label>
             <input id="res-name" className="input" value={a.resource_title || ""} placeholder="AI agent guide" onChange={(e) => set("resource_title", e.target.value)} />
           </div>
-          {delivery === "email" && (
+          {delivery === "email" && mails && (
             <>
               {!emailOn && <p className="rounded-2xl bg-orange/15 px-4 py-3 text-sm md:col-span-2">Email sending isn&apos;t set up yet. Emails are collected and the link arrives in the DM, but no email is sent.</p>}
               <div {...FILL_AREA} className="max-w-xl space-y-4 md:col-span-2">
@@ -427,7 +457,7 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
       <AnimatePresence initial={false}>
         {(!saved || !a.id || error || justSaved || discarded) && (
           <motion.div key="save-bar" className="fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+84px)] z-30 mx-auto flex max-w-2xl flex-wrap items-center gap-2 rounded-[24px] bg-tint/90 p-2 pl-4 shadow-[0_12px_40px_rgba(0,0,0,0.14)] ring-1 ring-ink/5 backdrop-blur-xl side:bottom-[calc(env(safe-area-inset-bottom)+12px)] md:bottom-[92px] md:left-[calc(var(--side)+12px)] side:md:bottom-5" initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 24 }} transition={spring}>
-            {error ? <span role="alert" className="basis-full text-sm text-red md:flex-1 md:basis-auto">{error}</span> : (
+            {error || blocked ? <span role={error ? "alert" : undefined} className="basis-full text-sm font-medium text-red md:flex-1 md:basis-auto">{error || REEL_FIRST}</span> : (
               <span role="status" className="flex min-h-10 min-w-0 flex-1 items-center gap-2 text-sm text-muted">
                 {pending ? <><span className="spinner" /> Saving…</> : saved && discarded ? <span className="font-medium text-ink">Changes discarded</span> : saved && a.id ? <span className="flex items-center gap-1.5"><DrawnCheck /> All saved</span> : <><i className="h-2 w-2 shrink-0 rounded-full bg-orange" /><span className="whitespace-nowrap font-medium text-ink">Not saved yet</span></>}
               </span>
@@ -437,8 +467,8 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
             {(!saved || !a.id) && (
               // On a phone two save buttons get a line of their own.
               <span className={`flex gap-2 ${a.active ? "" : "basis-full pr-2 [&>button]:flex-1 md:basis-auto md:pr-0 md:[&>button]:flex-none"}`}>
-                <button type="button" className={`btn-save ${saved ? "" : "save-glow"}`} disabled={pending} onClick={() => save()}>Save</button>
-                {!a.active && <button type="button" className="btn-primary" disabled={pending} onClick={() => save(true)}>Save & turn on</button>}
+                <button type="button" className={`btn-save ${saved ? "" : "save-glow"}`} disabled={pending} onClick={() => save()}>{draft && !a.active ? "Save draft" : "Save"}</button>
+                {!a.active && <button ref={turnOn} type="button" className={blocked ? "btn-danger" : "btn-primary"} disabled={pending} onClick={() => save(true)}>Save & turn on</button>}
               </span>
             )}
             {error && saved && a.id && <button type="button" className="btn" onClick={() => setError(null)}>OK</button>}

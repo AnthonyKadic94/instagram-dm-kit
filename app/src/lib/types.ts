@@ -87,7 +87,7 @@ export const automationSchema = z.object({
   trigger_type: z.enum(["comment", "dm_keyword", "story_reply", "ref_link"]).default("comment"),
   keywords: z.array(z.string()).default([]),
   match_mode: z.enum(["contains", "exact", "any"]).default("contains"),
-  // one post id, or several separated by commas (see mediaIds); null = any post. The other media_* fields describe the first one.
+  // one post id, or several separated by commas (see mediaIds); null = any post; NO_REEL = none chosen yet. The other media_* fields describe the first one.
   media_id: z.string().nullable().optional(),
   media_permalink: z.string().nullable().optional(),
   media_caption: z.string().nullable().optional(),
@@ -148,8 +148,13 @@ export type Run = {
   data: Record<string, unknown>;
 };
 
-/** The posts an automation runs on. Empty = any post or reel. */
-export const mediaIds = (a: { media_id?: string | null }) => (a.media_id || "").split(",").map((id) => id.trim()).filter(Boolean);
+/** Kept in media_id while no post is chosen. It is no post's id, so a draft can never answer a comment, not even by accident. */
+export const NO_REEL = "none";
+/** The posts an automation runs on. Empty = any post or reel, or none yet (needsReel). */
+export const mediaIds = (a: { media_id?: string | null }) => (a.media_id || "").split(",").map((id) => id.trim()).filter((id) => id && id !== NO_REEL);
+/** A draft: it can be saved, but not turned on. */
+export const needsReel = (a: { trigger_type: string; media_id?: string | null }) => a.trigger_type === "comment" && !!a.media_id && !mediaIds(a).length;
+export const REEL_FIRST = "Select one reel first";
 
 /** Instagram's limit for the text above a button. Longer text would be cut off. */
 export const BUTTON_TEXT_MAX = 640;
@@ -187,8 +192,9 @@ export function startsRight(a: { trigger_type: string; steps: Step[] }) {
 }
 
 /** Everything that would go wrong once live, in plain words. step = index in steps, or null. */
-export function flowProblems(a: { trigger_type: string; steps: Step[]; resource_url?: string | null }): { step: number | null; message: string }[] {
+export function flowProblems(a: { trigger_type: string; steps: Step[]; resource_url?: string | null; media_id?: string | null }): { step: number | null; message: string }[] {
   const out: { step: number | null; message: string }[] = [];
+  if (needsReel(a)) out.push({ step: null, message: `${REEL_FIRST}.` });
   if (!a.steps.length) out.push({ step: null, message: "Add at least one message." });
   a.steps.forEach((s, step) => {
     const add = (message: string) => out.push({ step, message });

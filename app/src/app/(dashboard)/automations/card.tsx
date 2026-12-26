@@ -14,7 +14,7 @@ export function AutomationCard({ id, title, corner, covers, symbol = "∞", abou
   corner: React.ReactNode;
   covers: (string | null | undefined)[];
   /** Instead of covers: every post, or no post at all. */
-  symbol?: string;
+  symbol?: React.ReactNode;
   /** What the covers and word mean, for screen readers. */
   about: string;
   word: string;

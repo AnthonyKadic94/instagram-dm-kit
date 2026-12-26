@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { notFound, redirect } from "next/navigation";
 import { db } from "@/lib/supabase/admin";
 import { listMedia, type IgMedia } from "@/lib/instagram";
-import { directSteps, mediaIds, type Automation } from "@/lib/types";
+import { directSteps, mediaIds, NO_REEL, type Automation } from "@/lib/types";
 import { archivedIds } from "@/lib/archive";
 import { askedWords } from "@/lib/caption";
 import { emailEnabled } from "@/lib/email";
@@ -51,7 +51,7 @@ export default async function AutomationPage(props: PageProps<"/automations/[id]
       trigger_type: "comment",
       keywords: askedWords(preselect?.caption), // the caption already says which word to comment
       match_mode: "contains",
-      media_id: preselect?.id ?? null,
+      media_id: preselect?.id ?? NO_REEL,
       media_permalink: preselect?.permalink ?? null,
       media_caption: preselect?.caption ?? null,
       media_thumbnail: preselect ? preselect.thumbnail_url || preselect.media_url || null : null,

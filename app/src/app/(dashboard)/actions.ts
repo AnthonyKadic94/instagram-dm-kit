@@ -95,7 +95,7 @@ export async function renameAutomation(id: string, name: string): Promise<string
 export async function toggleAutomation(id: string, active: boolean): Promise<string | null> {
   await requireOwner();
   if (active) {
-    const { data } = await db().from("automations").select("trigger_type, steps, resource_url").eq("id", id).single();
+    const { data } = await db().from("automations").select("trigger_type, steps, resource_url, media_id").eq("id", id).single();
     const problem = data && problemText(data as Automation);
     if (problem) return `Can't go live yet. ${problem}`;
   }
@@ -160,7 +160,7 @@ export async function addPostToAutomation(id: string, mediaId: string): Promise<
   const { data, error } = await db().from("automations").select("media_id").eq("id", id).single();
   if (error) return error.message;
   const ids = mediaIds(data);
-  if (ids.length && !ids.includes(mediaId)) {
+  if (data.media_id && !ids.includes(mediaId)) {
     const { error: e } = await db().from("automations").update({ media_id: [...ids, mediaId].join(","), updated_at: new Date().toISOString() }).eq("id", id);
     if (e) return e.message;
   }

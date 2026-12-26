@@ -5,7 +5,7 @@ import { dayOf, lastDays } from "./days";
 import { buildFunnels, type Funnel, type FunnelEvent } from "./funnel-shape";
 import { viewsPerDay } from "./view-days";
 import { viewsNights } from "./view-nights";
-import { mediaIds, type Automation } from "./types";
+import { type Automation } from "./types";
 
 const TYPES = ["keyword_matched", "opened", "follow_confirmed", "email_collected", "newsletter_optin", "link_clicked", "next_tapped"];
 const PAGE = 1000; // Supabase gives at most this many rows at once
@@ -45,7 +45,7 @@ export async function loadFunnels(list: Automation[], perDay = false): Promise<F
   const posted = Object.fromEntries(media.map((m) => [m.id, dayOf(m.timestamp)]));
   const viewDays = viewsPerDay(nights, views, posted, days);
   const automations = list.map((a) => ({
-    id: a.id, name: a.name, active: a.active, comment: a.trigger_type === "comment", anyPost: a.trigger_type === "comment" && !mediaIds(a).length,
+    id: a.id, name: a.name, active: a.active, comment: a.trigger_type === "comment", anyPost: a.trigger_type === "comment" && !a.media_id,
     funnels: buildFunnels(a, all.filter((e) => e.automation_id === a.id), views, media.map((m) => m.id), days, viewDays, posted)
       .map((f) => (perDay ? f : { ...f, daily: [] })), // the days are only sent along for a chart
   }));

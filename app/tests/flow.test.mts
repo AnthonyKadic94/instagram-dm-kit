@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { tables } from "./fake-db";
 import { dedupeKey, processPayload } from "../src/lib/engine";
-import { automationPatch, automationSchema, defaultSteps, directSteps, flowProblems, missingPermission, startsRight, type Step } from "../src/lib/types";
+import { automationPatch, automationSchema, defaultSteps, directSteps, flowProblems, mediaIds, missingPermission, needsReel, NO_REEL, startsRight, type Step } from "../src/lib/types";
 import { matchesKeyword } from "../src/lib/keywords";
 import { cleanWait, savedWait, saveWait, waitHours } from "../src/lib/wait";
 import { db } from "./fake-db";
@@ -258,6 +258,51 @@ assert.equal(flow([direct, { type: "message", text: "x" }]), 0, "sent once they 
 assert.equal(flow([{ ...direct, text: "x".repeat(641) }]), 1, "too long");
 assert.equal(flow([{ ...direct, button_action: "next" }]), 1, "nothing after next");
 assert.equal(flow([{ ...direct, button_action: "none", button_label: "", text: "x".repeat(900) }], null), 0, "without a button longer text is fine");
+
+// 19a. a draft without a reel: can't go live, and answers nobody even if it were on
+{
+  const draft = { trigger_type: "comment", media_id: NO_REEL };
+  assert.ok(needsReel(draft));
+  assert.deepEqual(mediaIds(draft), []);
+  assert.deepEqual(flowProblems({ ...draft, steps: directSteps(), resource_url: "https://x.y" }), [{ step: null, message: "Select one reel first." }]);
+  assert.ok(!needsReel({ trigger_type: "comment", media_id: null }), "any post is a choice");
+  assert.ok(!needsReel({ trigger_type: "comment", media_id: "M1" }));
+  assert.ok(!needsReel({ trigger_type: "dm_keyword", media_id: NO_REEL }), "messages have no reel");
+  const before = tables.automations;
+  tables.automations = [{ ...base, id: "draft", ...draft, steps: directSteps() }];
+  const runs = tables.runs.length, sent = sends().length;
+  await processPayload(comment("c-draft", "agent", "P-draft", "M-new"));
+  assert.equal(tables.runs.length, runs);
+  assert.equal(sends().length, sent);
+  tables.automations = before;
+}
+
+// 19a2. they leave their email, but the link only goes out in the DM: no email is sent
+{
+  const before = { automations: tables.automations, from: tables.settings[0].email_from };
+  process.env.RESEND_API_KEY = "test";
+  tables.settings[0].email_from = "Me <me@test.example>";
+  const mailed = () => [...hosts].some((h) => h.includes("resend"));
+  hosts.clear();
+  for (const send_email of [false, true]) {
+    const post = `ME-${send_email}`;
+    const steps = [{ ...directSteps()[0], button_action: "next" as const }, { type: "deliver" as const, text: "Here", button_label: "Open it", send_email }];
+    assert.deepEqual(flowProblems({ trigger_type: "comment", media_id: post, steps, resource_url: "https://x.y" }), []);
+    tables.automations = [{ ...base, id: post, media_id: post, public_reply_enabled: false, cooldown_hours: 0, steps, resource_url: "https://x.y" }];
+    await processPayload(comment(`c-${post}`, "agent", "USER1", post));
+    const c = tables.contacts.find((x: any) => x.igsid === "USER1")!;
+    const email = c.email;
+    c.email = "fan@test.example";
+    await processPayload(postbackFor("OPEN"));
+    c.email = email;
+    assert.ok(last() && sends().at(-1)!.body.message.attachment, "the link always arrives in the DM");
+    assert.equal(tables.runs.at(-1)!.status, "completed");
+    assert.equal(mailed(), send_email, send_email ? "emailed too" : "no email");
+  }
+  delete process.env.RESEND_API_KEY;
+  tables.settings[0].email_from = before.from;
+  tables.automations = before.automations;
+}
 
 // 19b. the first DM opens a link: more can follow, but only after they write back
 {
