@@ -186,7 +186,7 @@ export function Dock() {
   return (
     <>
     <div aria-hidden style={{ viewTransitionName: "dock-fade" }} className="dock-fade"><i /><i /><i /><b /></div>
-    <nav style={{ viewTransitionName: "dock" }} className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-[calc(env(safe-area-inset-bottom)+12px)] md:pb-5 side:max-md:hidden side:md:inset-y-0 side:md:right-auto side:md:p-0">
+    <nav id="dock" style={{ viewTransitionName: "dock" }} className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-[calc(env(safe-area-inset-bottom)+12px)] md:pb-5 side:max-md:hidden side:md:inset-y-0 side:md:right-auto side:md:p-0">
       <div className="pointer-events-auto relative flex items-center gap-0.5 rounded-full bg-dock p-1.5 shadow-[0_12px_40px_rgba(0,0,0,0.25)] side:md:w-[var(--side)] side:md:flex-col side:md:items-stretch side:md:gap-1 side:md:overflow-y-auto side:md:overflow-x-hidden side:md:rounded-none side:md:px-3.5 side:md:pb-5 side:md:pt-[calc(env(safe-area-inset-top)+20px)] side:md:shadow-[inset_-1px_0_0_rgba(255,255,255,0.07)]">
         <div className="hidden shrink-0 items-center gap-2.5 side:md:flex side:md:max-lg:justify-center">
           <LogoButton><HealthDot className="absolute -right-1 top-0 lg:hidden" /></LogoButton>

@@ -38,7 +38,7 @@ export function UpdateNotice({ status: s }: { status: UpdateStatus }) {
 export function UpdateSettings({ status: s }: { status: UpdateStatus }) {
   const line = s.databaseBehind ? "your database still needs an update" : s.available ? (s.important ? "important security update" : "new version available") : s.latest ? "up to date" : "couldn't check";
   return (
-    <Fold tour="updates" title="Updates" join=": " detail={s.databaseBehind || s.available ? <b className="font-semibold text-ink">{line}</b> : line} start={s.databaseBehind}>
+    <Fold tour="updates" title="Updates" detail={line} start={s.databaseBehind}>
       <div className="flex flex-wrap items-center justify-between gap-3 text-[15px]">
         <span className="min-w-[200px] flex-1">
           <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">

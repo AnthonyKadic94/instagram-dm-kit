@@ -5,7 +5,7 @@ import { dayOf, lastDays } from "./days";
 import { buildFunnels, type Funnel, type FunnelEvent } from "./funnel-shape";
 import { viewsPerDay } from "./view-days";
 import { viewsNights } from "./view-nights";
-import type { Automation } from "./types";
+import { mediaIds, type Automation } from "./types";
 
 const TYPES = ["keyword_matched", "opened", "follow_confirmed", "email_collected", "newsletter_optin", "link_clicked", "next_tapped"];
 const PAGE = 1000; // Supabase gives at most this many rows at once
@@ -28,7 +28,7 @@ async function events(ids: string[]) {
   return out;
 }
 
-export type FunnelData = { id: string; name: string; active: boolean; funnels: Funnel[]; comment: boolean };
+export type FunnelData = { id: string; name: string; active: boolean; funnels: Funnel[]; comment: boolean; /** Works on every post. */ anyPost?: boolean };
 export type FunnelPost = { title: string; image: string | null; permalink: string | null };
 export type FunnelSet = { automations: FunnelData[]; posts: Record<string, FunnelPost>; /** The days of `daily` in each funnel. */ days: string[]; /** First day the app counted views per day itself (view-days.ts). */ viewsSince?: string | null };
 
@@ -45,7 +45,7 @@ export async function loadFunnels(list: Automation[], perDay = false): Promise<F
   const posted = Object.fromEntries(media.map((m) => [m.id, dayOf(m.timestamp)]));
   const viewDays = viewsPerDay(nights, views, posted, days);
   const automations = list.map((a) => ({
-    id: a.id, name: a.name, active: a.active, comment: a.trigger_type === "comment",
+    id: a.id, name: a.name, active: a.active, comment: a.trigger_type === "comment", anyPost: a.trigger_type === "comment" && !mediaIds(a).length,
     funnels: buildFunnels(a, all.filter((e) => e.automation_id === a.id), views, media.map((m) => m.id), days, viewDays, posted)
       .map((f) => (perDay ? f : { ...f, daily: [] })), // the days are only sent along for a chart
   }));

@@ -107,6 +107,28 @@ import { lastDays } from "../src/lib/days";
 }
 console.log("✅ actions per day add up to the funnel");
 
+// All automations together
+import { together } from "../src/lib/funnel-shape";
+{
+  const n = (type: string, reel: string, who: string): FunnelEvent => ({ type, media_id: reel, run_id: who, contact_id: who });
+  const views = { r1: 1000, r2: 500, r3: 200 };
+  const set = (id: string, o: object, ev: FunnelEvent[]) => ({ id, comment: (o as { trigger_type?: string }).trigger_type !== "dm_keyword", anyPost: (o as { media_id?: unknown }).media_id === null, funnels: buildFunnels(a(o), ev, views, ["r1", "r2", "r3"]) });
+  const one = set("1", { media_id: "r1,r2" }, [n("keyword_matched", "r1", "x"), n("keyword_matched", "r2", "y"), n("opened", "r1", "x"), n("follow_confirmed", "r1", "x"), n("link_clicked", "r1", "x")]);
+  const two = set("2", { media_id: "r2,r3", match_mode: "any", steps: [open, next("More"), end] }, [n("keyword_matched", "r2", "z"), n("keyword_matched", "r3", "w"), n("opened", "r3", "w")]);
+  const dm = set("3", { trigger_type: "dm_keyword", media_id: null }, [n("keyword_matched", "r1", "q")]);
+  const sum = together([one, two, dm]);
+  const show = (f: { stages: { label: string; value: number | null }[] }) => f.stages.map((s) => `${s.label} ${s.value}`);
+  assert.deepEqual(show(sum.funnels[0]), ["Views 1700", "Commented 4", "Tapped the DM button 2", "Clicked the link 1"], "r2 is seen once, the DM automation has no reel, and a step that only one has is left out");
+  assert.deepEqual(sum.funnels.map((f) => f.key), ["", "r1", "r2", "r3"]);
+  assert.deepEqual(show(sum.funnels[2]), ["Views 500", "Commented 2", "Tapped the DM button 0", "Clicked the link 0"]);
+  assert.deepEqual(sum.funnels[1], one.funnels[1], "a reel with one automation keeps all its steps");
+  assert.deepEqual(together([one]).funnels[0].stages.map((s) => [s.key, s.value]), one.funnels[0].stages.map((s) => [s.key, s.value]));
+  const any = set("4", { media_id: null }, []);
+  assert.equal(together([one, any]).funnels[0].stages[0].value, 1700, "works on every post: all views once");
+  assert.equal(together([dm]).comment, false);
+}
+console.log("✅ all automations together");
+
 // The time filter
 import { during, lastOf, PERIODS } from "../src/lib/funnel-shape";
 {

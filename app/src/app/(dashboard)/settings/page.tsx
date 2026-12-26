@@ -13,6 +13,7 @@ import { HideSwitch } from "@/components/hide-switch";
 import { Eye, Private, RevealArea } from "@/components/private";
 import { UpdateSettings } from "@/components/update";
 import { updateStatus } from "@/lib/update";
+import { APP, FEEDBACK_EMAIL } from "@/lib/name";
 import { TwoStep } from "@/components/two-step";
 import { twoStepOn } from "@/lib/two-step";
 import { ThemeSwitch } from "@/components/theme-switch";
@@ -45,6 +46,7 @@ export default async function Settings(props: PageProps<"/settings">) {
   ]);
   const { me, error: igError } = igResult;
   const emailReady = emailEnabled() && !!(s?.email_from || process.env.EMAIL_FROM);
+  const feedback = `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent(`Feedback on ${APP}`)}&body=${encodeURIComponent(`What I would like, or what goes wrong:\n\n\n${update ? `\nApp version: ${update.name}` : ""}`)}`;
   const app = (process.env.APP_URL || "https://YOUR-APP.vercel.app").replace(/\/$/, "");
 
   return (
@@ -121,6 +123,14 @@ export default async function Settings(props: PageProps<"/settings">) {
         </section>
         <SubmitButton pendingText="Saving…" className="btn-primary w-full py-3 md:w-auto">Save settings</SubmitButton>
       </form>
+
+      <section className="card flex flex-wrap items-center justify-between gap-x-6 gap-y-4 p-5">
+        <div className="min-w-0 flex-1 basis-64">
+          <h2 className="card-title">Feedback and feature requests</h2>
+          <p className="mt-1 text-[13px] text-muted">We truly appreciate you taking the time to send us feedback. The button opens a message in your own email app, to <span className="inline-block select-all text-ink">{FEEDBACK_EMAIL}</span>.</p>
+        </div>
+        <a href={feedback} className="btn-primary">Send by email</a>
+      </section>
 
       <section className="card space-y-4 p-5">
         <h2 className="card-title">Instagram connection</h2>

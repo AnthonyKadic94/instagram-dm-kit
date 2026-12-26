@@ -110,6 +110,45 @@ export function buildFunnels(a: Pick<Automation, "trigger_type" | "steps" | "mat
   return [make("", fixed.length ? posts : [...new Set([...allPosts, ...seen])]), ...posts.map((id) => make(id, [id]))];
 }
 
+const GENERAL: Record<string, string> = { start: "Commented", opened: "Answered the DM", link: "Clicked the link" };
+
+/** Adds up funnels of different automations. Only the steps that all of them have, in the same order, can be compared. */
+function merge(key: string, list: Funnel[], views: Stage | undefined): Funnel {
+  if (list.length === 1) return list[0];
+  const at = list.map(() => -1);
+  const stages: Stage[] = [];
+  for (const { key: k, label } of list[0].stages) {
+    const places = list.map((f) => f.stages.findIndex((s) => s.key === k));
+    if (places.some((p, i) => p <= at[i])) continue;
+    const all = list.map((f, i) => f.stages[places[i]]);
+    const same = all.every((s) => s.label === label);
+    if (!same && !GENERAL[k]) continue; // two different buttons
+    places.forEach((p, i) => { at[i] = p; });
+    if (k === "views") { if (views) stages.push(views); continue; }
+    stages.push({ key: k, label: same ? label : GENERAL[k], value: all.reduce((n, s) => n + (s.value ?? 0), 0), last: PERIODS.map((_, p) => all.reduce((n, s) => n + (s.last?.[p] ?? 0), 0)) });
+  }
+  return { key, stages, daily: [] };
+}
+
+/**
+ * All automations as one, for the Overview. When some work on comments, only those: the others have no reel and no views.
+ * A reel with two automations (an older one that is off, for example) still counts its views once.
+ */
+export function together<T extends { funnels: Funnel[]; comment: boolean; anyPost?: boolean }>(automations: T[]): { funnels: Funnel[]; comment: boolean } {
+  const comment = automations.some((a) => a.comment);
+  const list = comment ? automations.filter((a) => a.comment) : automations;
+  const viewsOf = (f?: Funnel) => f?.stages.find((s) => s.key === "views");
+  const byReel = new Map<string, Funnel[]>();
+  for (const f of list.flatMap((a) => a.funnels)) if (f.key) byReel.set(f.key, [...(byReel.get(f.key) ?? []), f]);
+  const every = list.find((a) => a.anyPost); // its views are already those of all posts
+  const known = [...byReel.values()].flatMap((f) => viewsOf(f[0]) ?? []).filter((s) => s.value !== null);
+  const views = every ? viewsOf(every.funnels[0]) : {
+    key: "views", label: "Views", value: known.length ? known.reduce((n, s) => n + s.value!, 0) : null,
+    last: PERIODS.map((_, p) => known.reduce<number | null>((n, s) => (n === null || s.last?.[p] == null ? null : n + s.last[p]!), known.length ? 0 : null)),
+  };
+  return { comment, funnels: [merge("", list.map((a) => a.funnels[0]), views), ...[...byReel].map(([key, f]) => merge(key, f, viewsOf(f[0])))] };
+}
+
 /** "0.42%", "3.1%", "48%"; "–" when there is nothing to compare. More than everyone (an earlier step was skipped) shows as 100%+. */
 export function rate(from: number | null, to: number | null) {
   if (!from || to === null) return "–";
