@@ -2,8 +2,8 @@ import "server-only";
 import { db } from "./supabase/admin";
 import * as ig from "./instagram";
 import { fill } from "./variables";
-import { matchesKeyword } from "./keywords";
-import { otherTriggers } from "./triggers";
+import { matchStrength } from "./keywords";
+import { addTriggers, otherTriggers } from "./triggers";
 import { checkFollow, claimAdvance, loadRun, logMessage, profileIsOld, refreshProfile, settings, track, upsertContact, vars, type Loaded, type WithCustom } from "./engine-data";
 import { sendFollowGate, sendText } from "./engine-send";
 import { extractEmail, matchChoice, MAX_TRIES, saysNo, saysSkip, saysYes } from "./replies";
@@ -99,10 +99,8 @@ async function handleComment(v: CommentValue) {
   if (s?.global_pause) return;
 
   const candidates = ((list || []) as Automation[])
-    .filter((a) => !a.media_id || (!!mediaId && mediaIds(a).includes(mediaId)))
-    .filter((a) => matchesKeyword(v.text || "", a.keywords, a.match_mode))
-    .sort((a, b) => Number(!!b.media_id) - Number(!!a.media_id)); // post-specific beats "any post"
-  const automation = candidates[0];
+    .filter((a) => !a.media_id || (!!mediaId && mediaIds(a).includes(mediaId)));
+  const automation = mostPrecise(candidates, v.text || "", (a) => !!a.media_id);
   if (!automation) return;
 
   const contact = await upsertContact(v.from.id, { username: v.from.username });
@@ -115,6 +113,13 @@ async function handleComment(v: CommentValue) {
   await track("keyword_matched", { automation_id: automation.id, contact_id: contact.id, media_id: mediaId, meta: { text: v.text?.slice(0, 300) } });
   // At the same time: Instagram takes a few seconds for each, and the DM doesn't have to wait for the public reply.
   await Promise.all([replyInPublic(commentId, automation, contact, mediaId), executeRun(run.id, { run, automation, contact })]);
+}
+
+/** The one that answers this text: a chosen post or story goes before "any", then the longest keyword, and "any text" comes last. */
+function mostPrecise(list: Automation[], text: string, chosen: (a: Automation) => boolean): Automation | undefined {
+  return list.map((a) => ({ a, chosen: Number(chosen(a)), fits: matchStrength(text, a.keywords, a.match_mode) }))
+    .filter((x) => x.fits >= 0)
+    .sort((x, y) => y.chosen - x.chosen || y.fits - x.fits)[0]?.a;
 }
 
 /** Public reply under the comment (random variation, like ManyChat). */
@@ -208,15 +213,16 @@ async function answerMessage(ev: MessagingEvent, contact: Contact, text: string 
   // New trigger?
   const ref = ev.referral?.ref || ev.postback?.referral?.ref || ev.message?.referral?.ref;
   const [{ data: list }, others] = await Promise.all([db().from("automations").select("*").eq("active", true), otherTriggers(db())]);
-  const autos = ((list || []) as Automation[]).map((a) => ({ ...a, also: others.get(a.id) ?? [] }));
+  const autos: Automation[] = addTriggers((list || []) as Automation[], others);
   let match: Automation | undefined;
+  const story = ev.message?.reply_to?.story;
   let how: Automation["trigger_type"] = "dm_keyword";
-  const find = (by: Automation["trigger_type"], fits: (a: Automation) => boolean) => {
-    if (!match && (match = autos.find((a) => triggersOf(a).includes(by) && fits(a)))) how = by;
+  const find = (by: Automation["trigger_type"], pick: (list: Automation[]) => Automation | undefined) => {
+    if (!match && (match = pick(autos.filter((a) => triggersOf(a).includes(by))))) how = by;
   };
-  if (ref) find("ref_link", (a) => a.keywords.some((k) => k.toLowerCase() === ref.toLowerCase()));
-  if (ev.message?.reply_to?.story) find("story_reply", (a) => matchesKeyword(text || "", a.keywords, a.match_mode));
-  if (text) find("dm_keyword", (a) => matchesKeyword(text, a.keywords, a.match_mode));
+  if (ref) find("ref_link", (l) => l.find((a) => a.keywords.some((k) => k.toLowerCase() === ref.toLowerCase())));
+  if (story) find("story_reply", (l) => mostPrecise(l.filter((a) => !a.stories?.length || a.stories.includes(story.id)), text || "", (a) => !!a.stories?.length));
+  if (text) find("dm_keyword", (l) => mostPrecise(l, text, () => false));
 
   if (match) {
     // The person already messaged us, so a "tap to continue" opening is not needed: skip it.

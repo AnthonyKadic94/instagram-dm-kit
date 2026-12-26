@@ -305,6 +305,13 @@ export async function listMedia(limit = 30) {
 const cachedViews = unstable_cache(fetchViews, ["ig-views-v1"], { revalidate: 300, tags: [IG_CACHE_TAG] });
 /** Not from the cache, for the nightly count. */
 export const fetchViewsNow = fetchViews;
+export type IgStory = { id: string; media_type?: string; timestamp: string; permalink?: string; thumbnail_url?: string; media_url?: string };
+/** The stories that are online now, newest first. Not from the cache: a new one has to be there right away. */
+export async function listStories() {
+  const { igUserId } = await getCreds();
+  const { data } = await call<{ data?: IgStory[] }>(`/${igUserId}/stories`, { query: { fields: "id,media_type,timestamp,permalink,thumbnail_url,media_url" } });
+  return (data || []).sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+}
 export async function listViews(limit = 50) {
   return cachedViews(limit);
 }

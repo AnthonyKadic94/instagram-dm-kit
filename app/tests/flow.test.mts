@@ -715,7 +715,7 @@ console.log(`✅ all flow assertions passed (${calls.length} Instagram API calls
   const { when } = await import("../src/app/(dashboard)/automations/describe");
   const { funnelStages } = await import("../src/lib/funnel-shape");
   const { db } = await import("../src/lib/supabase/admin");
-  assert.deepEqual(sortTriggers(["story_reply", "comment", "nonsense", "dm_keyword", "comment"]), { trigger_type: "comment", also: ["dm_keyword", "story_reply"] });
+  assert.deepEqual(sortTriggers(["story_reply", "comment", "nonsense", "dm_keyword", "comment"]), { trigger_type: "comment", also: ["dm_keyword", "story_reply"], stories: [] });
   assert.equal(sortTriggers(["nonsense", undefined]), null);
   assert.deepEqual(addWords(["Guide"], " guide, two  words ,GUIDE,🔥,🔥"), ["Guide", "two words", "🔥"], "capitals make no second word");
 
@@ -724,12 +724,12 @@ console.log(`✅ all flow assertions passed (${calls.length} Instagram API calls
   const from = async (who: string, message: object) => { const n = sends().length; await processPayload({ object: "instagram", entry: [{ id: "BIZ", messaging: [{ sender: { id: who }, recipient: { id: "BIZ" }, timestamp: 1, message }] }] } as any); return sends().slice(n); };
   const story = { reply_to: { story: { id: "st1" } } };
   assert.equal((await from("T1", { mid: "t1", text: "MULTI" })).length, 0, "only a comment starts it so far");
-  assert.equal(await saveTriggers(db(), "many", ["dm_keyword"]), null);
-  assert.equal(await saveTriggers(db(), "many", ["story_reply"]), null);
-  assert.deepEqual([...(await otherTriggers(db()))], [["many", ["story_reply"]]], "saving again replaces it");
+  assert.equal(await saveTriggers(db(), "many", { also: ["dm_keyword"], stories: [] }), null);
+  assert.equal(await saveTriggers(db(), "many", { also: ["story_reply"], stories: [] }), null);
+  assert.deepEqual([...(await otherTriggers(db()))], [["many", { also: ["story_reply"], stories: [] }]], "saving again replaces it");
   assert.equal((await from("T2", { mid: "t2", text: "multi" })).length, 0);
   assert.deepEqual((await from("T3", { mid: "t3", text: "multi please", ...story })).map((s) => s.body.message.text), ["Next one"], "a story reply: they wrote first, so no first button");
-  await saveTriggers(db(), "many", ["dm_keyword", "story_reply"]);
+  await saveTriggers(db(), "many", { also: ["dm_keyword", "story_reply"], stories: [] });
   assert.deepEqual((await from("T4", { mid: "t4", text: "MuLtI" })).map((s) => s.body.message.text), ["Next one"]);
   assert.equal(tables.events.filter((e) => e.type === "keyword_matched").at(-1)!.meta.trigger, "dm_keyword");
   assert.equal((await from("T5", { mid: "t5", text: "hello" })).length, 0, "another word starts nothing");
@@ -741,9 +741,38 @@ console.log(`✅ all flow assertions passed (${calls.length} Instagram API calls
   await from("T7", { mid: "t7", text: "multi" });
   assert.equal(tables.events.filter((e) => e.type === "opened").length, answers + 1, "who wrote first counts as answered, so the results add up");
   const [full] = await withTriggers(db(), [many]);
-  assert.equal(when(full), "Someone comments, sends you a DM or replies to your story with “Multi”");
+  assert.equal(when(full), "Someone comments, sends you a DM or replies to any story with “Multi”");
   assert.equal(funnelStages(full)[0].label, "Sent the word");
-  await saveTriggers(db(), "many", []);
+  await saveTriggers(db(), "many", { also: [], stories: [] });
   assert.equal((await otherTriggers(db())).size, 0);
+
+  // Stories: any one, or only the chosen one. The most precise automation answers.
+  const { clashOf } = await import("../src/lib/clash");
+  const { matchStrength } = await import("../src/lib/keywords");
+  assert.deepEqual(sortTriggers(["story_reply"], ["12", "12", "x;y", 5])?.stories, ["12"]); assert.deepEqual(sortTriggers(["comment"], ["12"])?.stories, []);
+  assert.deepEqual([matchStrength("a free guide", ["guide"]), matchStrength("a free guide", ["guide", "free guide"]), matchStrength("x", [], "any"), matchStrength("guides", ["guide"])], [5, 10, 0, -1]);
+  const on = (id: string, say: string, more: object = {}) => ({ ...many, id, name: id, trigger_type: "story_reply", media_id: null, keywords: ["Guide"], steps: [{ ...newStep("message"), text: say }], ...more }) as any;
+  tables.automations = [on("text", "any text", { match_mode: "any" }), on("all", "any story"), on("one", "this story"), on("long", "longer", { keywords: ["free guide"] })];
+  await saveTriggers(db(), "one", { also: [], stories: ["111"] });
+  let k = 0;
+  const reply = async (text: string, id: string) => { k++; return (await from(`S${k}`, { mid: `s${k}`, text, reply_to: { story: { id } } })).map((s) => s.body.message.text); };
+  assert.deepEqual(await reply("guide", "111"), ["this story"], "the chosen story goes before any story");
+  assert.deepEqual(await reply("GUIDE", "222"), ["any story"], "a story of later");
+  assert.deepEqual(await reply("free guide", "222"), ["longer"], "the longest keyword");
+  assert.deepEqual(await reply("hello", "222"), ["any text"], "a keyword goes before any text");
+
+  // The same keyword in the same place: only one can be on.
+  const a1 = on("a1", "", { stories: ["1"] });
+  assert.match(clashOf(a1, [on("b", "", { keywords: ["GUIDE!"], stories: ["2", "1"] })])!.text, /“Guide” already starts “b” on the same story/);
+  assert.equal(clashOf(a1, [a1]), null, "never with itself");
+  assert.equal(clashOf(a1, [on("b", "", { stories: ["2"] })]), null, "another story");
+  assert.equal(clashOf(a1, [on("b", "", { stories: [] })]), null, "one story goes before any story");
+  assert.equal(clashOf(on("a", ""), [on("b", "", { keywords: ["Other"] })]), null, "another keyword on every story");
+  assert.ok(clashOf(on("a", ""), [on("b", "")]));
+  assert.ok(clashOf(on("a", "", { match_mode: "any" }), [on("b", "", { match_mode: "any" })])); assert.equal(clashOf(on("a", "", { match_mode: "any" }), [on("b", "")]), null);
+  const reel = (id: string, media_id: string | null, more: object = {}) => on(id, "", { trigger_type: "comment", media_id, ...more });
+  assert.ok(clashOf(reel("a", "7,8"), [reel("b", "8")])); assert.equal(clashOf(reel("a", "7"), [reel("b", "8")]), null); assert.equal(clashOf(reel("a", "7"), [reel("b", null)]), null);
+  assert.equal(clashOf(reel("a", "none"), [reel("b", "none")]), null, "a draft without a reel");
+  assert.match(clashOf(reel("a", "7", { also: ["dm_keyword"] }), [reel("b", "8", { also: ["dm_keyword"] })])!.text, /for DMs/);
   console.log("✅ one automation with several triggers");
 }

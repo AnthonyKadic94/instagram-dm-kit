@@ -19,7 +19,8 @@ import { sendTestEmail, senderReady } from "@/lib/email";
 import { automationSchema, cleanStep, draftStep, flowProblems, mediaIds, withHttps, type Automation, type Step } from "@/lib/types";
 import { archive, unarchive } from "@/lib/archive";
 import { looseOf, saveLoose } from "@/lib/loose";
-import { otherTriggers, saveTriggers, sortTriggers } from "@/lib/triggers";
+import { CLASH_SHORT, clashOf, type Starter } from "@/lib/clash";
+import { liveStarters, otherTriggers, saveTriggers, sortTriggers, withTriggers } from "@/lib/triggers";
 import { fileUrl, libraryItem } from "@/lib/library";
 import { attachmentType, textProblem } from "@/lib/library-items";
 import * as ig from "@/lib/instagram";
@@ -58,7 +59,7 @@ export async function saveAutomation(id: string | null, json: string): Promise<{
   await requireOwner();
   const input = JSON.parse(json);
   const isNew = !id;
-  const triggers = sortTriggers([input.trigger_type, ...(Array.isArray(input.also) ? input.also : [])]);
+  const triggers = sortTriggers([input.trigger_type, ...(Array.isArray(input.also) ? input.also : [])], input.stories);
   if (!triggers) return { ok: false, error: "Choose what starts this automation." };
   // Saving always works, also when it isn't finished. Only something live has to be right.
   const steps = Array.isArray(input.steps) ? input.steps.map((s: Step) => draftStep(cleanStep(s))) : [];
@@ -70,11 +71,17 @@ export async function saveAutomation(id: string | null, json: string): Promise<{
   const row = { ...parsed.data, steps: steps as Step[], keywords: parsed.data.keywords.map((k) => k.trim()).filter(Boolean), updated_at: new Date().toISOString() };
   if (row.active) {
     // One that is live already stays live: only turning it on asks for the settings.
-    const { data: before } = id ? await db().from("automations").select("active").eq("id", id).single() : { data: null };
+    const { data: before } = id ? await db().from("automations").select("*").eq("id", id).single() : { data: null };
     const problem = problemText(row);
     if (problem) return { ok: false, error: before?.active ? `This is live, so it has to work. ${problem}` : `Can't go live yet. ${problem}` };
     const missing = before?.active ? null : await missingFor(row.steps);
     if (missing) return { ok: false, error: `${missing}.` };
+    const live = await liveStarters(db());
+    const clash = clashOf({ ...row, ...triggers, id: id ?? "" }, live);
+    // Two that were live together already can still be changed.
+    if (clash && !(before?.active && clashOf(live.find((x) => x.id === id) ?? { ...row, ...triggers, id: "" }, live)?.id === clash.id)) {
+      return { ok: false, error: `${before?.active ? "" : "Can't go live yet. "}${clash.text} Use another keyword, or turn that one off first.` };
+    }
   }
   const wait = id ? await savedWait(db()) : await waitHours(db()); // one waiting time for all, from Settings
   if (wait !== null) row.cooldown_hours = wait;
@@ -87,7 +94,7 @@ export async function saveAutomation(id: string | null, json: string): Promise<{
     if (error) return { ok: false, error: error.message };
     id = data.id;
   }
-  const notStarting = await saveTriggers(db(), id!, triggers.also);
+  const notStarting = await saveTriggers(db(), id!, triggers);
   if (notStarting) {
     if (isNew) await db().from("automations").delete().eq("id", id!);
     return { ok: false, error: `Not everything was saved. Try again. ${notStarting}` };
@@ -104,6 +111,12 @@ export async function saveAutomation(id: string | null, json: string): Promise<{
   return { ok: true, id: id! };
 }
 
+/** For choosing a story. Null = Instagram didn't answer. */
+export async function liveStories(): Promise<ig.IgStory[] | null> {
+  await requireOwner();
+  return ig.listStories().catch(() => null);
+}
+
 export async function renameAutomation(id: string, name: string): Promise<string | null> {
   await requireOwner();
   const clean = name.replace(/\s+/g, " ").trim();
@@ -116,11 +129,13 @@ export async function renameAutomation(id: string, name: string): Promise<string
 export async function toggleAutomation(id: string, active: boolean): Promise<string | null> {
   await requireOwner();
   if (active) {
-    const { data } = await db().from("automations").select("trigger_type, match_mode, keywords, steps, resource_url, media_id").eq("id", id).single();
+    const { data } = await db().from("automations").select("*").eq("id", id).single();
     const problem = data && problemText(data as Automation);
     if (problem) return `Can't go live yet. ${problem}`;
     const missing = data && (await missingFor((data as Automation).steps));
     if (missing) return `${missing}.`;
+    const clash = data && clashOf((await withTriggers(db(), [data as Starter]))[0], await liveStarters(db()));
+    if (clash) return `${CLASH_SHORT}. ${clash.text} Use another keyword, or turn that one off first.`;
   }
   const { error } = await db().from("automations").update({ active, updated_at: new Date().toISOString() }).eq("id", id);
   if (active && !error) await unarchive(id);
@@ -147,15 +162,15 @@ export async function duplicateAutomation(id: string) {
   const { data: copy } = await db().from("automations").insert({ ...rest, name: `${rest.name} (copy)`, active: false }).select("id").single();
   const loose = copy ? await looseOf(id).catch(() => []) : [];
   if (loose.length) await saveLoose(copy!.id, loose);
-  const also = copy ? (await otherTriggers(db(), id)).get(id) : undefined;
-  if (also?.length) await saveTriggers(db(), copy!.id, also);
+  const extra = copy ? (await otherTriggers(db(), id)).get(id) : undefined;
+  if (extra) await saveTriggers(db(), copy!.id, extra);
   revalidatePath("/automations");
 }
 
 /** These three return an error text, or null when it worked. The page refreshes itself afterwards, so the card can disappear first. */
 export async function deleteAutomation(id: string): Promise<string | null> {
   await requireOwner();
-  await Promise.all([saveLoose(id, []), saveTriggers(db(), id, [])]);
+  await Promise.all([saveLoose(id, []), saveTriggers(db(), id, { also: [], stories: [] })]);
   const { error } = await db().from("automations").delete().eq("id", id);
   return error?.message ?? null;
 }

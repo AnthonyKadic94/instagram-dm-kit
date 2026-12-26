@@ -12,7 +12,8 @@ import { perAutomation, ran } from "@/lib/stats";
 import { duplicateAutomation, toggleAutomation } from "../actions";
 import { BinButton } from "@/components/remove-automation";
 import { archivedIds } from "@/lib/archive";
-import { otherTriggers } from "@/lib/triggers";
+import { CLASH_SHORT, clashOf } from "@/lib/clash";
+import { addTriggers, otherTriggers } from "@/lib/triggers";
 import { gets, when } from "./describe";
 import { ExampleCard } from "./example/card";
 import { AutomationCard, CARD_GRID } from "./card";
@@ -47,9 +48,10 @@ export default async function Automations() {
   const first = (a: Automation) => {
     if (needsReel(a)) return { first: REEL_FIRST };
     const m = missing(a);
-    return m ? { first: MISSING[m].short, href: MISSING[m].href } : {};
+    if (m) return { first: MISSING[m].short, href: MISSING[m].href };
+    return !a.active && clashOf(a, all.filter((x) => x.active)) ? { first: CLASH_SHORT, href: `/automations/${a.id}` } : {};
   };
-  const all = ((data || []) as Automation[]).map((a) => ({ ...a, also: others.get(a.id) }));
+  const all: Automation[] = addTriggers((data || []) as Automation[], others);
   const list = all.filter((a) => !archived.has(a.id));
   const put = all.length - list.length;
   return (

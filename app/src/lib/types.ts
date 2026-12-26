@@ -152,6 +152,8 @@ export type Automation = AutomationInput & {
   id: string;
   /** The other ways it can start (triggers.ts). Missing = not loaded here. */
   also?: Trigger[];
+  /** Story replies: only on these stories. Empty = any story. */
+  stories?: string[];
   created_at: string;
   updated_at: string;
 };

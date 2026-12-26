@@ -119,11 +119,21 @@ const glide = { type: "spring", stiffness: 260, damping: 32 } as const;
 const HOLD = 320, SNAP = 110; // how long to hold a card before it moves (ms), and how close it has to be to a plus (px)
 const PLUS = "grid h-8 w-8 cursor-pointer place-items-center rounded-full shadow-[0_2px_10px_rgba(20,21,23,0.16)] ring-1 transition";
 const samePlace = (a: Place | null | undefined, b: Place) => !!a && a.path === b.path && a.before === b.before;
+/** Near an edge the page (or the drawing) moves along, so every place can be reached. True when it moved. */
+function moveAlong(el: HTMLElement, x: number, y: number) {
+  const r = el.getBoundingClientRect(), push = (p: number, a: number, b: number) => (p < a + 70 ? -Math.min(14, (a + 70 - p) / 4) : p > b - 70 ? Math.min(14, (p - b + 70) / 4) : 0);
+  const dy = push(y, 0, innerHeight - 60), dx = push(x, Math.max(0, r.left), Math.min(innerWidth, r.right));
+  const was = [scrollY, el.scrollLeft];
+  if (dy) window.scrollBy({ top: dy, behavior: "instant" });
+  if (dx) el.scrollLeft += dx;
+  return was[0] !== scrollY || was[1] !== el.scrollLeft;
+}
 type Dragged = { ids: Set<string>; x: number; y: number; to: Place | null };
 
 /**
  * The conversation as a drawing: cards with smooth lines. A plus on a line adds a message or a branch there, a tap on a card opens it
- * right there. Cards can be chosen (Select, or Shift-click) to copy, remove or move them; holding a card drags it to a plus.
+ * right there. Cards can be chosen (Select, Shift-click, or a box drawn with the mouse) to copy, remove or move them. A card is dragged to
+ * a plus with the mouse, or by holding it with a finger.
  */
 export function FlowMap({ steps, trigger, start, problem, addable, onAdd, onBranch, onMove, onCopy, onDelete, onUndo, opened, onOpen, body, onSteps, onRemove }: {
   /** The conversation, and after it the loose branches (see paths.ts). */
@@ -241,30 +251,30 @@ export function FlowMap({ steps, trigger, start, problem, addable, onAdd, onBran
       }
       show({ ids, x, y, to });
     };
-    // Near an edge the page (or the drawing) moves along, so every place can be reached.
     const along = () => {
       const d = dragging.current, el = box.current;
       if (!d || !el) return;
-      const r = el.getBoundingClientRect(), push = (p: number, a: number, b: number) => (p < a + 70 ? -Math.min(14, (a + 70 - p) / 4) : p > b - 70 ? Math.min(14, (p - b + 70) / 4) : 0);
-      const dy = push(d.y, 0, innerHeight - 60), dx = push(d.x, Math.max(0, r.left), Math.min(innerWidth, r.right));
-      const was = [scrollY, el.scrollLeft];
-      if (dy) window.scrollBy({ top: dy, behavior: "instant" });
-      if (dx) el.scrollLeft += dx;
-      if (was[0] !== scrollY || was[1] !== el.scrollLeft) at(d.x, d.y);
+      if (moveAlong(el, d.x, d.y)) at(d.x, d.y);
       frame = requestAnimationFrame(along);
     };
-    const timer = setTimeout(() => {
+    const pickUp = () => {
+      clearTimeout(timer);
       handled.current = true;
       onOpen(null);
       setAdding(null);
       navigator.vibrate?.(12);
       at(from.x, from.y);
       frame = requestAnimationFrame(along);
-    }, HOLD);
+    };
+    const timer = setTimeout(pickUp, HOLD);
     const moved = (ev: PointerEvent) => {
       if (ev.pointerId !== own) return;
       if (dragging.current) at(ev.clientX, ev.clientY);
-      else if (Math.hypot(ev.clientX - from.x, ev.clientY - from.y) > 8) end(); // scrolling, not holding
+      else if (Math.hypot(ev.clientX - from.x, ev.clientY - from.y) > 8) {
+        if (ev.pointerType !== "mouse") return end(); // a finger that scrolls
+        pickUp();
+        at(ev.clientX, ev.clientY);
+      }
     };
     const up = (ev: PointerEvent) => {
       if (ev.pointerId !== own) return;
@@ -290,6 +300,57 @@ export function FlowMap({ steps, trigger, start, problem, addable, onAdd, onBran
     window.addEventListener("keydown", esc);
   };
 
+  /* ---- drawing a box around cards with the mouse, as on a desktop */
+  const [frameBox, setFrameBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const drawBox = (e: Press) => {
+    const el = box.current!, r = el.getBoundingClientRect();
+    if (e.pointerType !== "mouse" || e.button || (e.target as Element).closest("button, a, input, textarea, select, label, .card, [role=menu]") || e.clientY > r.top + el.clientHeight) return;
+    letGo.current?.();
+    const from = { x: e.clientX - r.left + el.scrollLeft, y: e.clientY - r.top }, before = e.shiftKey || e.metaKey ? chosen : new Set<string>(); // Shift adds to what was chosen
+    let last = { x: e.clientX, y: e.clientY }, drawing = false, frame = 0;
+    const show = () => {
+      const now = el.getBoundingClientRect(), x = from.x + now.left - el.scrollLeft, y = from.y + now.top;
+      const area = { left: Math.min(x, last.x), top: Math.min(y, last.y), width: Math.abs(x - last.x), height: Math.abs(y - last.y) };
+      setFrameBox(area);
+      const hit = [...el.querySelectorAll<HTMLElement>("[data-map-card]")].filter((c) => {
+        const b = c.getBoundingClientRect();
+        return b.left < area.left + area.width && b.right > area.left && b.top < area.top + area.height && b.bottom > area.top;
+      }).map((c) => c.dataset.mapCard!);
+      setPicked(new Set([...before, ...withBelow(steps, new Set(hit))]));
+    };
+    const along = () => { if (moveAlong(el, last.x, last.y)) show(); frame = requestAnimationFrame(along); };
+    const moved = (ev: PointerEvent) => {
+      last = { x: ev.clientX, y: ev.clientY };
+      if (!drawing) {
+        if (Math.hypot(last.x - e.clientX, last.y - e.clientY) < 6) return;
+        drawing = true;
+        onOpen(null);
+        setAdding(null);
+        setSelecting(true);
+        frame = requestAnimationFrame(along);
+      }
+      show();
+    };
+    const up = () => { if (!drawing && !before.size) stop(); end(); }; // a click next to the cards lets them go
+    const esc = (ev: KeyboardEvent) => { if (ev.key === "Escape") end(); };
+    function end() {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("pointermove", moved);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", end);
+      window.removeEventListener("keydown", esc);
+      letGo.current = null;
+      setFrameBox(null);
+    }
+    letGo.current = end;
+    window.addEventListener("pointermove", moved);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", end);
+    window.addEventListener("keydown", esc);
+  };
+  // Drawing a box shouldn't select the words in the drawing.
+  const noText = (e: { target: EventTarget; preventDefault: () => void }) => { if (!(e.target as Element).closest("button, a, input, textarea, select, label, .card, [role=menu]")) { (document.activeElement as HTMLElement | null)?.blur?.(); e.preventDefault(); } };
+
   const live = liveSteps(steps).length;
   const target = (key: string, place: Place) => (el: HTMLElement | null) => { if (el) targets.current.set(key, { el, place }); else targets.current.delete(key); };
   const carried = drag && steps.filter((s) => drag.ids.has(s.id!));
@@ -299,7 +360,7 @@ export function FlowMap({ steps, trigger, start, problem, addable, onAdd, onBran
     <div className="flex min-h-9 flex-wrap items-center gap-2 px-1">
       {selecting ? (
         <>
-          <span role="status" className="mr-1 text-[14px] font-medium">{chosen.size ? `${chosen.size} selected` : "Tap the cards you want"}</span>
+          <span role="status" className="mr-1 text-[14px] font-medium">{chosen.size ? `${chosen.size} selected` : <>Tap the cards you want<span className="max-md:hidden">, or draw a box around them</span></>}</span>
           <button type="button" className="btn btn-sm" disabled={!chosen.size} onClick={() => setPicked(onCopy(chosen))}>Duplicate</button>
           <button type="button" className="btn-danger btn-sm" disabled={!chosen.size} onClick={() => { onDelete(chosen); stop(); }}>Remove</button>
           <button type="button" className="btn btn-sm" onClick={stop}>Done</button>
@@ -308,9 +369,9 @@ export function FlowMap({ steps, trigger, start, problem, addable, onAdd, onBran
         <button type="button" className="btn btn-sm" disabled={!steps.length} onClick={() => { onOpen(null); setSelecting(true); }}>Select</button>
       )}
       {onUndo && <button type="button" className="btn btn-sm" onClick={() => { stop(); onUndo(); }}>Undo</button>}
-      {selecting && chosen.size > 0 && <span className="basis-full text-[13px] text-muted">Hold and drag them to a +, or tap a + to put them there.</span>}
+      {selecting && chosen.size > 0 && <span className="basis-full text-[13px] text-muted">Drag them to a +, or tap a + to put them there.<span className="md:hidden"> Hold a card to drag.</span></span>}
     </div>
-    <div ref={box} data-testid="flow-map" className="overflow-x-auto overflow-y-hidden overscroll-x-contain rounded-[28px] bg-tint/30 py-5 ring-1 ring-ink/5" onScroll={() => setAdding(null)}>
+    <div ref={box} data-testid="flow-map" className="overflow-x-auto overflow-y-hidden overscroll-x-contain rounded-[28px] bg-tint/30 py-5 ring-1 ring-ink/5" onScroll={() => setAdding(null)} onPointerDown={drawBox} onMouseDown={noText}>
       <motion.div className="relative mx-auto overflow-hidden" style={{ width: width * scale }} initial={false} animate={{ height: height * scale }} transition={glide}>
         <div className="absolute left-1/2 top-0" style={{ transform: `scale(${scale})`, transformOrigin: "0 0" }}>
           <svg aria-hidden width="1" height="1" className="absolute left-0 top-0 overflow-visible text-ink" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -364,6 +425,7 @@ export function FlowMap({ steps, trigger, start, problem, addable, onAdd, onBran
         </div>
       </motion.div>
       {adding && <AddMenu button={adding.button} types={addable(adding.place)} branches={branchKinds(steps, adding.place)} onClose={() => setAdding(null)} onPick={(t) => { setAdding(null); onAdd(t, adding.place); }} onBranch={(kind) => { setAdding(null); onBranch(kind, adding.place); }} />}
+      {frameBox && createPortal(<div aria-hidden data-testid="select-box" className="pointer-events-none fixed z-40 rounded-lg border border-ink/50 bg-ink/10" style={frameBox} />, document.body)}
       {drag && carried?.[0] && createPortal(
         <div aria-hidden className="pointer-events-none fixed left-0 top-0 z-50" style={{ transform: `translate(${drag.x}px, ${drag.y}px) translate(-50%, 26px) rotate(-2deg)` }}>
           {carried.length > 1 && <span className="card absolute inset-0 translate-x-2 translate-y-2 !rounded-[22px]" />}

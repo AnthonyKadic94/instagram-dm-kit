@@ -25,7 +25,10 @@ import { FILL_AREA, Variables, type Variable } from "./variables";
 import { useEdits, useUnsavedGuard } from "./unsaved-guard";
 import { addWords, KeywordBox } from "./keyword-box";
 import { ReplyPills, withDraft } from "./reply-pills";
+import { CLASH_SHORT, clashOf, type Starter } from "@/lib/clash";
 import { sortTriggers } from "@/lib/triggers";
+import { StoryPicker } from "./story-picker";
+import { TriggerSelect } from "./trigger-select";
 import { StepFields } from "./step-fields";
 import { FLOW_COOKIE } from "@/lib/small-menu";
 import { Flow } from "./flow";
@@ -33,7 +36,7 @@ import { FlowMap } from "./flow-map";
 import { addBranch, append, below, duplicate, insert, liveSteps, looseRoots, looseSteps, lost, moveTo, removeButton, rootOf, sameLine, splitAnswers, tidy, together, without, type Place } from "./paths";
 import { buttonTooLong, deliveryOf, EMAIL_STEPS, lateFollowCheck, newStep, STEP_INFO, withFollowCheck, type Delivery } from "./steps";
 
-export default function Editor({ initial, loose: startLoose, media, mediaError, ready, library, results, visual: startVisual }: { initial: Automation; /** Messages in the drawing that aren't connected yet. */ loose: Step[]; media: IgMedia[]; mediaError: string | null; /** What is filled in under Settings. */ ready: { details: boolean; sender: boolean }; library: LibraryEntry[]; /** Null while it is new. */ results: ReactNode; /** How part 3 was shown last time on this device. */ visual: boolean }) {
+export default function Editor({ initial, loose: startLoose, live, username, media, mediaError, ready, library, results, visual: startVisual }: { initial: Automation; /** Messages in the drawing that aren't connected yet. */ loose: Step[]; /** The automations that are on: two can't answer the same keyword. */ live: Starter[]; /** On Instagram. */ username: string; media: IgMedia[]; mediaError: string | null; /** What is filled in under Settings. */ ready: { details: boolean; sender: boolean }; library: LibraryEntry[]; /** Null while it is new. */ results: ReactNode; /** How part 3 was shown last time on this device. */ visual: boolean }) {
   const [every] = useState(() => together(initial.steps, startLoose)); // every message gets its id
   const [begun] = useState<Automation>(() => ({ ...initial, steps: liveSteps(every) }));
   const [a, setA] = useState(begun);
@@ -191,12 +194,13 @@ export default function Editor({ initial, loose: startLoose, media, mediaError, 
   }
 
   const draft = needsReel(a);
+  const clash = clashOf({ ...a, keywords }, live);
   const missing = missingSetup(a.steps, ready);
   const problems = flowProblems({ ...a, keywords });
   const wrong = problems[0] && (problems[0].step === null ? problems[0].message : `Finish message ${problems[0].step + 1} first`);
-  const first = draft ? REEL_FIRST : missing ? MISSING[missing].short : wrong || null; // what has to happen before it can be turned on
+  const first = draft ? REEL_FIRST : missing ? MISSING[missing].short : wrong || (clash && !a.active ? CLASH_SHORT : null); // what has to happen before it can be turned on
   function save(activate?: boolean, then?: () => void) {
-    if (draft ? (activate ?? a.active) : (missing || wrong) && activate) {
+    if (draft ? (activate ?? a.active) : (missing || wrong || clash) && activate) {
       guard.stay();
       setTried(true);
       nudge(liveSwitch.current);
@@ -369,7 +373,7 @@ export default function Editor({ initial, loose: startLoose, media, mediaError, 
   const pickTrigger = (t: Trigger) => {
     const now = sortTriggers(starts.includes(t) ? starts.filter((x) => x !== t) : [...starts, t]);
     if (!now) return;
-    setA((p) => ({ ...p, ...now }));
+    setA((p) => ({ ...p, trigger_type: now.trigger_type, also: now.also }));
     changed();
   };
   const word = a.match_mode === "any" ? "" : (keywords[0] ?? "");
@@ -424,20 +428,10 @@ export default function Editor({ initial, loose: startLoose, media, mediaError, 
       {/* hidden, not removed: what you typed is still there when you come back */}
       <div className={showResults ? "hidden" : "space-y-10"}>
       {/* ---------------- trigger */}
-      <section className="card space-y-6 p-5 md:p-7">
+      <section className="card relative z-10 space-y-6 p-5 md:p-7">
         <h2 className="card-title">1. Trigger</h2>
         <div className="grid gap-x-8 gap-y-5 md:grid-cols-[270px_minmax(0,1fr)]">
-          <fieldset>
-            <legend className="label">When someone… (one or more)</legend>
-            <div className="inset px-4 py-1">
-              {([["comment", "comments on a reel or post"], ["dm_keyword", "sends a DM"], ["story_reply", "replies to a story"], ["ref_link", "opens your ig.me link"]] as const).map(([t, label]) => (
-                <label key={t} className="flex h-11 cursor-pointer items-center gap-3 text-[15px] font-medium">
-                  <input type="checkbox" className="h-[18px] w-[18px] shrink-0 cursor-pointer accent-ink" checked={starts.includes(t)} onChange={() => pickTrigger(t)} />
-                  {label}
-                </label>
-              ))}
-            </div>
-          </fieldset>
+          <TriggerSelect value={starts} onPick={pickTrigger} />
           <div className="space-y-4">
             <div>
               <label className="label" htmlFor="keywords">{onlyLink ? "Codes in the link (capitals don’t matter)" : "Keywords (capitals don’t matter)"}</label>
@@ -457,15 +451,26 @@ export default function Editor({ initial, loose: startLoose, media, mediaError, 
           </div>
         </div>
         {starts.includes("ref_link") && (
-          <p className="text-xs text-muted">Share <code className="rounded-md bg-fill px-1.5 py-0.5">https://ig.me/m/YOUR_USERNAME?ref={onlyLink ? "CODE" : "KEYWORD"}</code> in your bio, stories or ads. Anyone who opens it starts this flow.</p>
+          <div className="text-[14px] text-muted">
+            <p>Your DM link. Put it in your bio, a story or an ad: who taps it lands in a chat with you, and this automation starts. New people first send you a message.</p>
+            <code className="mt-2 inline-block select-all rounded-xl bg-fill px-3 py-2 text-ink [overflow-wrap:anywhere]">https://ig.me/m/{username}?ref={encodeURIComponent(keywords[0] ?? "KEYWORD")}</code>
+          </div>
         )}
 
+        {clash && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-red/10 px-4 py-3 text-sm">
+            <span className="min-w-0 flex-1 basis-60">{clash.text} {a.active ? "Use another keyword, or turn one of the two off." : "You can save this one, but not turn it on. Use another keyword, or turn the other one off."}</span>
+            <LinkButton href={`/automations/${clash.id}`} className="btn btn-sm bg-tint/70">Open it</LinkButton>
+          </div>
+        )}
         {a.trigger_type === "comment" && (
           <div>
             {mediaError && <p className="mb-2 rounded-2xl bg-orange/15 px-4 py-3 text-sm text-ink">Couldn&apos;t load your posts ({mediaError}). Connect Instagram in Settings.</p>}
             <PostPicker posts={posts} value={mediaIds(a)} any={!a.media_id} onPick={(ids) => pickMedia(ids)} onAny={() => pickMedia([], true)} />
           </div>
         )}
+
+        {starts.includes("story_reply") && <StoryPicker value={a.stories ?? []} onPick={(ids) => set("stories", ids)} />}
 
         {a.trigger_type === "comment" && (
           <div className="space-y-3">

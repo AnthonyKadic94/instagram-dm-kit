@@ -1,7 +1,7 @@
 import { afterChoice, buttonAction, nextStep, pathChoices, triggersOf, type Automation } from "@/lib/types";
 import { quoted } from "@/lib/caption";
 
-const HOW = { comment: "comments", dm_keyword: "sends you a DM", story_reply: "replies to your story", ref_link: "opens your ig.me link" };
+const HOW = { comment: "comments", dm_keyword: "sends you a DM", story_reply: "replies to any story", ref_link: "opens your DM link" };
 
 /** What starts it, in one sentence. */
 export function when(a: Automation) {
@@ -9,13 +9,13 @@ export function when(a: Automation) {
   if (!any && !a.keywords.length) return "No keyword yet"; // a draft
   const words = quoted(a.keywords);
   if (a.also?.length) {
-    const ways = triggersOf(a).map((t) => HOW[t]);
+    const ways = triggersOf(a).map((t) => (t === "story_reply" && a.stories?.length ? "replies to the story you chose" : HOW[t]));
     return `Someone ${ways.slice(0, -1).join(", ")} or ${ways.at(-1)}${any ? "" : ` with ${words}`}`;
   }
   if (a.trigger_type === "comment") return any ? "Someone leaves any comment" : `Someone comments ${words}`;
   if (a.trigger_type === "dm_keyword") return any ? "Someone sends you any DM" : `Someone DMs you ${words}`;
-  if (a.trigger_type === "story_reply") return any ? "Someone replies to your story" : `Someone replies ${words} to your story`;
-  return `Someone opens your ig.me link${a.keywords.length ? ` (${a.keywords.join(", ")})` : ""}`;
+  if (a.trigger_type === "story_reply") return `Someone replies ${any ? "" : `${words} `}to ${a.stories?.length ? "the story you chose" : "any story"}`;
+  return `Someone opens your DM link${a.keywords.length ? ` (${a.keywords.join(", ")})` : ""}`;
 }
 
 /** What they get, in one sentence. */

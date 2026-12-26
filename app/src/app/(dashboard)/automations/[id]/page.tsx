@@ -7,7 +7,7 @@ import { listMedia, type IgMedia } from "@/lib/instagram";
 import { directSteps, mediaIds, NO_REEL, type Automation } from "@/lib/types";
 import { archivedIds } from "@/lib/archive";
 import { looseOf } from "@/lib/loose";
-import { withTriggers } from "@/lib/triggers";
+import { liveStarters, withTriggers } from "@/lib/triggers";
 import { askedWords } from "@/lib/caption";
 import { complete, ownerDetails } from "@/lib/details";
 import { senderReady } from "@/lib/email";
@@ -69,10 +69,12 @@ export default async function AutomationPage(props: PageProps<"/automations/[id]
       cooldown_hours: 24,
     } as Automation);
 
-  const [ready, { count }, loose] = await Promise.all([
+  const [ready, { count }, loose, live, { data: account }] = await Promise.all([
     Promise.all([ownerDetails(db()), senderReady()]).then(([d, sender]) => ({ details: complete(d), sender })),
     automation ? db().from("events").select("id", { count: "exact", head: true }).eq("automation_id", automation.id).eq("type", "keyword_matched") : { count: 0 },
     automation ? looseOf(automation.id) : [],
+    liveStarters(db()),
+    db().from("settings").select("ig_username").eq("id", 1).maybeSingle(),
   ]);
 
   // Only once it has run. Loads alongside: the editor doesn't wait for the results.
@@ -81,7 +83,7 @@ export default async function AutomationPage(props: PageProps<"/automations/[id]
       <ResultsView a={automation} />
     </Suspense>
   );
-  return <Editor initial={initial} loose={loose} media={media} mediaError={mediaError} ready={ready} library={await library} results={results || null} visual={await getVisualFlow()} />;
+  return <Editor initial={initial} loose={loose} live={live} username={account?.ig_username || "yourname"} media={media} mediaError={mediaError} ready={ready} library={await library} results={results || null} visual={await getVisualFlow()} />;
 }
 
 /** "Reel: first words of the caption", cut between words. */

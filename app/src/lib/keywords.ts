@@ -9,14 +9,12 @@ export function normalize(s: string) {
     .trim();
 }
 
-export function matchesKeyword(text: string, keywords: string[], mode: "contains" | "exact" | "any" = "contains") {
-  if (mode === "any") return true;
+type Mode = "contains" | "exact" | "any";
+/** How precisely a text fits: the length of the longest keyword in it, 0 for "any text", -1 when it doesn't fit. */
+export function matchStrength(text: string, keywords: string[], mode: Mode = "contains") {
+  if (mode === "any") return 0;
   const t = normalize(text);
-  if (!t) return false;
-  return keywords.some((k) => {
-    const kw = normalize(k);
-    if (!kw) return false;
-    if (mode === "exact") return t === kw;
-    return ` ${t} `.includes(` ${kw} `); // whole-word match
-  });
+  const fits = keywords.map(normalize).filter((k) => k && (mode === "exact" ? t === k : ` ${t} `.includes(` ${k} `))); // whole words
+  return Math.max(-1, ...fits.map((k) => k.length));
 }
+export const matchesKeyword = (text: string, keywords: string[], mode: Mode = "contains") => matchStrength(text, keywords, mode) >= 0;
