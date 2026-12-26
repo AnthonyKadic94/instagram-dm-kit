@@ -46,7 +46,7 @@ const postbackFor = (action: string) => {
   const run = tables.runs.at(-1)!;
   return dm({ postback: { mid: `pb-${action}-${Math.random()}`, title: action, payload: `RUN:${run.id}:${action}` } });
 };
-const last = () => calls.at(-1)!;
+const last = () => calls.filter((c) => c.method === "POST").at(-1)!; // reading a profile is not an answer
 const sends = () => calls.filter((c) => c.path.endsWith("/messages"));
 
 // keywords

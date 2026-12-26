@@ -2,7 +2,7 @@ import "server-only";
 import * as ig from "./instagram";
 import { appUrl } from "./email";
 import { fill } from "./variables";
-import { logMessage, pb, settings, track, vars } from "./engine-data";
+import { logMessage, pb, track, vars } from "./engine-data";
 import { choices, pathOf, PLAIN_TEXT_MAX, splits, type Automation, type Contact, type Run, type Step } from "./types";
 
 /* Sending DMs. Everything sent is also saved for the inbox. */
@@ -76,8 +76,7 @@ export function fitBytes(text: string, max: number) {
 }
 
 export async function profileUrl() {
-  const s = await settings();
-  const u = s?.ig_username || process.env.IG_USERNAME || "";
+  const u = (await ig.getCreds()).username || process.env.IG_USERNAME || "";
   return `https://www.instagram.com/${u}`;
 }
 

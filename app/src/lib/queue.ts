@@ -14,9 +14,13 @@ export async function processStoredEvent(id: number) {
     .eq("attempts", row.attempts)
     .is("processed_at", null)
     .select("id");
-  if (!claimed?.length) return;
+  if (claimed?.length) await handleClaimed(id, row.payload as WebhookPayload);
+}
+
+/** The work itself. Only for who claimed the event: the webhook does that while saving it (attempts: 1), which saves two trips to the database. */
+export async function handleClaimed(id: number, payload: WebhookPayload) {
   try {
-    await processPayload(row.payload as WebhookPayload);
+    await processPayload(payload);
     await db().from("webhook_events").update({ processed_at: new Date().toISOString(), error: null }).eq("id", id);
   } catch (e) {
     await db().from("webhook_events").update({ error: e instanceof Error ? e.message : String(e) }).eq("id", id);

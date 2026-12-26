@@ -130,7 +130,7 @@ server.registerTool(
     const problem = active && flowProblems(a as Automation)[0];
     if (problem) return fail(problem.message);
     if (active && (await noDetails(a.steps))) return fail(DETAILS);
-    const { error } = await db.from("automations").update({ active }).eq("id", id);
+    const { error } = await db.from("automations").update({ active, updated_at: new Date().toISOString() }).eq("id", id);
     if (active && !error) await db.from("events").delete().eq("type", "automation_archived").eq("automation_id", id); // live = no longer archived
     return error ? fail(error.message) : ok(`Automation ${active ? "activated" : "paused"}.`);
   },

@@ -3,15 +3,17 @@ import { db } from "./supabase/admin";
 import * as ig from "./instagram";
 import { appUrl, sendResourceEmail } from "./email";
 import { fill } from "./variables";
-import { checkFollow, claimAdvance, loadRun, logMessage, pb, track, vars, wait } from "./engine-data";
+import { checkFollow, claimAdvance, loadRun, logMessage, pb, track, vars, wait, type Loaded } from "./engine-data";
 import { askInText, fitBytes, profileUrl, sendButtons, sendFollowGate, sendStep, sendText, stepButtons } from "./engine-send";
 import { afterChoice, buttonAction, choices, nextStep, PLAIN_TEXT_MAX, splits, stepsAfter, waitsForTap, type Contact, type Run, type Step } from "./types";
 
 /* Runs a conversation step by step, and tries again when something went wrong. */
 
-export async function executeRun(runId: string): Promise<void> {
+/** known: the conversation as it was just read or saved, so it isn't read again. Every trip to the database makes the answer later. */
+export async function executeRun(runId: string, known: Loaded | null = null): Promise<void> {
   for (let guard = 0; guard < 25; guard++) {
-    const loaded = await loadRun(runId);
+    const loaded = known ?? (await loadRun(runId));
+    known = null;
     if (!loaded) return;
     const { run, automation } = loaded;
     let { contact } = loaded;
@@ -23,6 +25,10 @@ export async function executeRun(runId: string): Promise<void> {
       await track("run_completed", { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id });
       return;
     }
+    const goTo = async (to: number, extra?: Record<string, unknown>) => {
+      const moved = await claimAdvance(run, to, extra);
+      known = moved && { run: moved, automation, contact };
+    };
     const v = vars(contact, automation);
     const next = nextStep(automation.steps, run.step_index);
     const meta = { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id };
@@ -36,7 +42,7 @@ export async function executeRun(runId: string): Promise<void> {
         case "opening_dm": {
           if (choices(step).length === 1 && buttonAction(step) === "next" && !run.comment_id) { // they wrote to us first, so "tap to continue" isn't needed
             if (!run.data?.opened) await track("opened", meta);
-            await claimAdvance(run, next, { data: { ...run.data, opened: true } });
+            await goTo(next, { data: { ...run.data, opened: true } });
             continue;
           }
           const usePrivateReply = !!run.comment_id && !run.data?.opened;
@@ -55,7 +61,7 @@ export async function executeRun(runId: string): Promise<void> {
               await wait(run, "open"); // no button to tap: the next step goes out once they reply
               return;
             }
-            await claimAdvance(run, next);
+            await goTo(next);
             continue;
           }
           if (!taps) {
@@ -81,7 +87,7 @@ export async function executeRun(runId: string): Promise<void> {
               await track("run_completed", meta);
               return;
             }
-            await claimAdvance(run, next);
+            await goTo(next);
             continue;
           }
           try {
@@ -105,7 +111,7 @@ export async function executeRun(runId: string): Promise<void> {
           const follows = await checkFollow(contact);
           if (follows === true) {
             await track("follow_confirmed", { ...meta, meta: { already: true } });
-            await claimAdvance(run, afterChoice(automation.steps, run.step_index, "old"));
+            await goTo(afterChoice(automation.steps, run.step_index, "old"));
             continue;
           }
           // As the first step after a comment this is the one DM Instagram allows, so it goes out as the answer to that comment.
@@ -131,7 +137,7 @@ export async function executeRun(runId: string): Promise<void> {
 
         case "ask_email": {
           if (contact.email || run.data?.no_email) {
-            await claimAdvance(run, next); // already known, or they said "maybe later": don't ask
+            await goTo(next); // already known, or they said "maybe later": don't ask
             continue;
           }
           const text = fill(step.text, v);
@@ -168,14 +174,14 @@ export async function executeRun(runId: string): Promise<void> {
             await wait(run, "open");
             return;
           }
-          await claimAdvance(run, next);
+          await goTo(next);
           continue;
         }
 
         case "newsletter_optin": {
           const emailLater = stepsAfter(automation.steps, run.step_index).some((s) => s.type === "ask_email");
           if ((!contact.email && !emailLater && !splits(step)) || contact.newsletter_status === "subscribed" || contact.newsletter_status === "pending") {
-            await claimAdvance(run, afterChoice(automation.steps, run.step_index, contact.newsletter_status === "subscribed" || contact.newsletter_status === "pending" ? "yes" : "no")); // nothing to ask
+            await goTo(afterChoice(automation.steps, run.step_index, contact.newsletter_status === "subscribed" || contact.newsletter_status === "pending" ? "yes" : "no")); // nothing to ask
             continue;
           }
           await sendStep(contact, step, fill(step.text, v), [
@@ -196,7 +202,7 @@ export async function executeRun(runId: string): Promise<void> {
             await wait(run, taps ? "next" : "open");
             return;
           }
-          await claimAdvance(run, next);
+          await goTo(next);
           continue;
         }
 
@@ -204,14 +210,14 @@ export async function executeRun(runId: string): Promise<void> {
           const tags = Array.from(new Set([...(contact.tags || []), step.tag]));
           const { data } = await db().from("contacts").update({ tags }).eq("id", contact.id).select("*").single();
           if (data) contact = data as Contact;
-          await claimAdvance(run, next);
+          await goTo(next);
           continue;
         }
 
         case "delay": {
           if (step.seconds <= 8) {
             await new Promise((r) => setTimeout(r, step.seconds * 1000));
-            await claimAdvance(run, next);
+            await claimAdvance(run, next); // read again: they may have done something in the meantime
             continue;
           }
           // longer delays are resumed by /api/cron

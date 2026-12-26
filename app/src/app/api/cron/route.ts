@@ -1,6 +1,7 @@
 import { db } from "@/lib/supabase/admin";
 import { forgetPerson } from "@/lib/forget";
 import { resumeDueRuns } from "@/lib/engine-run";
+import { catchMissedComments } from "@/lib/missed";
 import { processStoredEvent } from "@/lib/queue";
 import { writeViewsDown } from "@/lib/view-nights";
 import { getMeFresh as getMe } from "@/lib/instagram";
@@ -25,6 +26,9 @@ export async function GET(req: Request) {
 
   // 2. resume delayed steps, expire stale ones
   out.resumed = await resumeDueRuns();
+
+  // comments Instagram didn't tell us about
+  out.missed = await catchMissedComments().catch((e) => `failed: ${String(e)}`);
 
   // 3. check the Instagram connection (the token doesn't expire, but can be revoked)
   const { data: s } = await db().from("settings").select("*").eq("id", 1).single();

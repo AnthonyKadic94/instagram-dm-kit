@@ -3,7 +3,7 @@ import { db } from "./supabase/admin";
 import * as ig from "./instagram";
 import { fill } from "./variables";
 import { matchesKeyword } from "./keywords";
-import { checkFollow, claimAdvance, loadRun, logMessage, profileIsOld, refreshProfile, settings, track, upsertContact, vars, type WithCustom } from "./engine-data";
+import { checkFollow, claimAdvance, loadRun, logMessage, profileIsOld, refreshProfile, settings, track, upsertContact, vars, type Loaded, type WithCustom } from "./engine-data";
 import { sendFollowGate, sendText } from "./engine-send";
 import { extractEmail, matchChoice, MAX_TRIES, saysNo, saysSkip, saysYes } from "./replies";
 import { executeRun } from "./engine-run";
@@ -82,19 +82,21 @@ export function dedupeKey(payload: WebhookPayload): string | null {
 async function handleComment(v: CommentValue) {
   const commentId = v?.id || v?.comment_id;
   if (!commentId || !v.from?.id) return;
-  const s = await settings();
+  // This comment may have come in before and been cut off halfway: resumeDueRuns finishes that conversation, don't start a second one.
+  const [s, { data: started }, { data: list }] = await Promise.all([
+    settings(),
+    db().from("runs").select("id").eq("comment_id", commentId).limit(1),
+    db().from("automations").select("*").eq("active", true).eq("trigger_type", "comment"),
+  ]);
   const own = s?.ig_user_id || process.env.IG_USER_ID;
   if (v.from.id === own || (s?.ig_username && v.from.username === s.ig_username)) return; // our own replies
 
-  // This comment came in before and was cut off halfway: resumeDueRuns finishes that conversation, don't start a second one.
-  const { data: started } = await db().from("runs").select("id").eq("comment_id", commentId).limit(1);
   if (started?.length) return;
 
   const mediaId = v.media?.original_media_id ?? v.media?.id ?? null; // comments on an ad count for the original post
   await track("comment_received", { media_id: mediaId, meta: { comment_id: commentId } }); // no name or text: nobody needs them, and they would stay after the person is deleted
   if (s?.global_pause) return;
 
-  const { data: list } = await db().from("automations").select("*").eq("active", true).eq("trigger_type", "comment");
   const candidates = ((list || []) as Automation[])
     .filter((a) => !a.media_id || (!!mediaId && mediaIds(a).includes(mediaId)))
     .filter((a) => matchesKeyword(v.text || "", a.keywords, a.match_mode))
@@ -104,14 +106,18 @@ async function handleComment(v: CommentValue) {
 
   const contact = await upsertContact(v.from.id, { username: v.from.username });
   // Saved before anything is sent, so it can be picked up again when the app is cut off.
-  const runId = await startRun(automation, contact.id, { comment_id: commentId, media_id: mediaId });
-  if (!runId) {
+  const run = await startRun(automation, contact.id, { comment_id: commentId, media_id: mediaId });
+  if (!run) {
     await track("cooldown_skipped", { automation_id: automation.id, contact_id: contact.id, media_id: mediaId });
     return;
   }
   await track("keyword_matched", { automation_id: automation.id, contact_id: contact.id, media_id: mediaId, meta: { text: v.text?.slice(0, 300) } });
+  // At the same time: Instagram takes a few seconds for each, and the DM doesn't have to wait for the public reply.
+  await Promise.all([replyInPublic(commentId, automation, contact, mediaId), executeRun(run.id, { run, automation, contact })]);
+}
 
-  // public reply under the comment (random variation, like ManyChat)
+/** Public reply under the comment (random variation, like ManyChat). */
+async function replyInPublic(commentId: string, automation: Automation, contact: Contact, mediaId: string | null) {
   if (automation.public_reply_enabled && automation.public_replies?.length) {
     const reply = automation.public_replies[Math.floor(Math.random() * automation.public_replies.length)];
     try {
@@ -121,8 +127,6 @@ async function handleComment(v: CommentValue) {
       await track("error", { automation_id: automation.id, contact_id: contact.id, meta: { where: "public_reply", message: String(e) } });
     }
   }
-
-  await executeRun(runId);
 }
 
 /** Failed conversations don't count: whoever got nothing can comment again right away. */
@@ -134,21 +138,25 @@ async function inCooldown(automation: Automation, contactId: string) {
 }
 
 /**
- * Saves a new conversation and gives its id, or null while the waiting time runs. Two comments at the same moment would both
+ * Saves a new conversation and gives it back, or null while the waiting time runs. Two comments at the same moment would both
  * pass that check, so only one at a time may do it: dedupe_key is unique, which makes a row in webhook_events a lock.
  */
-async function startRun(automation: Automation, contactId: string, start: { comment_id?: string; media_id?: string | null; step_index?: number; data?: object }): Promise<string | null> {
+async function startRun(automation: Automation, contactId: string, start: { comment_id?: string; media_id?: string | null; step_index?: number; data?: object }): Promise<Run | null> {
   const save = async () => {
-    const { data, error } = await db().from("runs").insert({ automation_id: automation.id, contact_id: contactId, status: "active", ...start }).select("id").single();
+    const { data, error } = await db().from("runs").insert({ automation_id: automation.id, contact_id: contactId, status: "active", ...start }).select("*").single();
     if (error || !data) throw new Error(error?.message || "The conversation couldn't be saved."); // the queue tries again
-    return data.id as string;
+    return data as Run;
   };
   if (!automation.cooldown_hours) return save();
 
   const lock = `start:${automation.id}:${contactId}`;
   const now = new Date().toISOString();
-  await db().from("webhook_events").delete().eq("dedupe_key", lock).lt("received_at", new Date(Date.now() - 60_000).toISOString()); // left behind when the app was cut off
-  const { error } = await db().from("webhook_events").insert({ payload: {}, dedupe_key: lock, received_at: now, processed_at: now });
+  const take = () => db().from("webhook_events").insert({ payload: {}, dedupe_key: lock, received_at: now, processed_at: now });
+  let { error } = await take();
+  if (error?.code === "23505") {
+    await db().from("webhook_events").delete().eq("dedupe_key", lock).lt("received_at", new Date(Date.now() - 60_000).toISOString()); // left behind when the app was cut off
+    ({ error } = await take());
+  }
   if (error?.code === "23505") return null; // the other comment is starting it right now
   if (error) throw new Error(error.message);
   try {
@@ -164,30 +172,30 @@ async function startRun(automation: Automation, contactId: string, start: { comm
 
 async function handleMessaging(ev: MessagingEvent) {
   if (ev.message?.is_echo || ev.read || ev.reaction || ev.message?.is_deleted) return;
+  const igsid = ev.sender?.id;
+  // A tap on a button says which conversation it belongs to: read that right away, next to the rest.
+  const [, tapped, action] = (ev.postback?.payload || ev.message?.quick_reply?.payload || "").match(/^RUN:([^:]+):([^:]+)/) || [];
+  const conversation = tapped ? loadRun(tapped) : null;
   const s = await settings();
   const own = s?.ig_user_id || process.env.IG_USER_ID;
-  const igsid = ev.sender?.id;
   if (!igsid || igsid === own) return;
 
   const contact = await upsertContact(igsid, { last_inbound_at: new Date().toISOString() });
   const text = ev.message?.text?.trim() || ev.postback?.title || null;
-  await logMessage(contact.id, "in", text, ev.postback ? { postback: ev.postback } : ev.message?.attachments ? { attachments: ev.message.attachments } : ev.message?.is_unsupported ? { unsupported: true } : undefined, ev.message?.mid || ev.postback?.mid);
+  const logged = logMessage(contact.id, "in", text, ev.postback ? { postback: ev.postback } : ev.message?.attachments ? { attachments: ev.message.attachments } : ev.message?.is_unsupported ? { unsupported: true } : undefined, ev.message?.mid || ev.postback?.mid);
   try {
-    if (!s?.global_pause) await answerMessage(ev, contact, text);
+    if (!s?.global_pause) {
+      if (conversation) await handleAction(await conversation, action, contact);
+      else await answerMessage(ev, contact, text);
+    }
   } finally {
+    await logged;
     // after the answer, so it never slows a reply down
     if (profileIsOld(contact as Contact & WithCustom)) await refreshProfile(contact);
   }
 }
 
 async function answerMessage(ev: MessagingEvent, contact: Contact, text: string | null) {
-  const payload = ev.postback?.payload || ev.message?.quick_reply?.payload;
-  if (payload?.startsWith("RUN:")) {
-    const [, runId, action] = payload.split(":");
-    await handleAction(runId, action, contact);
-    return;
-  }
-
   // Free text answering a waiting step?
   const { data: waiting } = await db().from("runs").select("*").eq("contact_id", contact.id).eq("status", "waiting").order("updated_at", { ascending: false }).limit(1);
   const run = waiting?.[0] as Run | undefined;
@@ -210,12 +218,12 @@ async function answerMessage(ev: MessagingEvent, contact: Contact, text: string 
     // An opening whose button opens a link is the content itself, so that one is sent.
     const steps = match.steps || [];
     const start = steps[0]?.type === "opening_dm" && buttonAction(steps[0]) === "next" && choices(steps[0]).length === 1 ? 1 : 0;
-    const runId = await startRun(match, contact.id, { step_index: start, data: { opened: start === 1 } });
-    if (!runId) return;
+    const run = await startRun(match, contact.id, { step_index: start, data: { opened: start === 1 } });
+    if (!run) return;
     await track("keyword_matched", { automation_id: match.id, contact_id: contact.id, meta: { text: text?.slice(0, 300), trigger: match.trigger_type, ref } });
     await refreshProfile(contact);
-    if (start === 1) await track("opened", { automation_id: match.id, contact_id: contact.id, run_id: runId });
-    await executeRun(runId);
+    if (start === 1) await track("opened", { automation_id: match.id, contact_id: contact.id, run_id: run.id });
+    await executeRun(run.id, { run, automation: match, contact });
     return;
   }
 }
@@ -229,19 +237,19 @@ async function handleFreeText(run: Run, text: string, contact: Contact): Promise
   switch (run.waiting_for) {
     case "open":
     case "next": {
-      if (!splits(step)) return handleAction(run.id, run.waiting_for === "open" ? "OPEN" : "NEXT", contact).then(() => true);
+      if (!splits(step)) return handleAction(loaded, run.waiting_for === "open" ? "OPEN" : "NEXT", contact).then(() => true);
       const picked = matchChoice(text, pathChoices(step)); // unclear: no answer, the buttons keep working
-      return picked ? handleAction(run.id, `PICK.${pathOf(step, picked.key)}`, contact).then(() => true) : false;
+      return picked ? handleAction(loaded, `PICK.${pathOf(step, picked.key)}`, contact).then(() => true) : false;
     }
     case "follow":
       // Someone who keeps chatting without following isn't asked again and again; the button keeps working.
       if (run.attempts >= MAX_TRIES && !(await checkFollow(contact))) return false;
-      return handleAction(run.id, "FOLLOWED", contact).then(() => true);
+      return handleAction(loaded, "FOLLOWED", contact).then(() => true);
     case "email": {
       await answered(run, contact);
       const email = extractEmail(text);
       if (!email) {
-        if (step.type === "ask_email" && step.allow_skip && saysSkip(text)) return handleAction(run.id, "SKIP_EMAIL", contact).then(() => true);
+        if (step.type === "ask_email" && step.allow_skip && saysSkip(text)) return handleAction(await loadRun(run.id), "SKIP_EMAIL", contact).then(() => true);
         if (run.attempts >= MAX_TRIES) {
           // give up asking; continue without email
           await claimAdvance(run, nextStep(loaded.automation.steps, run.step_index));
@@ -253,14 +261,18 @@ async function handleFreeText(run: Run, text: string, contact: Contact): Promise
         return true;
       }
       const { data: updated } = await db().from("contacts").update({ email, email_collected_at: new Date().toISOString(), source_automation_id: loaded.automation.id }).eq("id", contact.id).select("*").single();
-      await track("email_collected", { automation_id: loaded.automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id });
-      if (step.type === "ask_email" && step.confirm_text) await sendText((updated as Contact) || contact, fill(step.confirm_text, vars((updated as Contact) || contact, loaded.automation)));
-      if (await claimAdvance(run, nextStep(loaded.automation.steps, run.step_index))) await executeRun(run.id);
+      const person = (updated as Contact) || contact;
+      await Promise.all([
+        track("email_collected", { automation_id: loaded.automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id }),
+        step.type === "ask_email" && step.confirm_text ? sendText(person, fill(step.confirm_text, vars(person, loaded.automation))) : null,
+      ]);
+      const moved = await claimAdvance(run, nextStep(loaded.automation.steps, run.step_index));
+      if (moved) await executeRun(run.id, { run: moved, automation: loaded.automation, contact: person });
       return true;
     }
     case "newsletter":
-      if (saysYes(text)) return handleAction(run.id, "NL_YES", contact).then(() => true);
-      if (saysNo(text)) return handleAction(run.id, "NL_NO", contact).then(() => true);
+      if (saysYes(text)) return handleAction(loaded, "NL_YES", contact).then(() => true);
+      if (saysNo(text)) return handleAction(loaded, "NL_NO", contact).then(() => true);
       return false;
   }
   return false;
@@ -270,13 +282,19 @@ async function handleFreeText(run: Run, text: string, contact: Contact): Promise
 async function answered(run: Run, contact: Contact) {
   if (!run.comment_id || run.data?.opened) return;
   run.data = { ...run.data, opened: true };
-  await db().from("runs").update({ data: run.data }).eq("id", run.id);
-  await track("opened", { automation_id: run.automation_id, contact_id: contact.id, run_id: run.id, media_id: run.media_id });
-  await refreshProfile(contact);
+  await Promise.all([
+    db().from("runs").update({ data: run.data }).eq("id", run.id),
+    track("opened", { automation_id: run.automation_id, contact_id: contact.id, run_id: run.id, media_id: run.media_id }),
+    knowName(contact),
+  ]);
 }
 
-async function handleAction(runId: string, action: string, contact: Contact) {
-  const loaded = await loadRun(runId);
+/** Their name, for {first_name} in the next message. Known already: don't let them wait for it. handleMessaging keeps the profile fresh. */
+async function knowName(contact: Contact) {
+  if (!contact.name) await refreshProfile(contact);
+}
+
+async function handleAction(loaded: Loaded | null, action: string, contact: Contact) {
   if (!loaded || loaded.contact.id !== contact.id) return;
   const { run, automation } = loaded;
   const step = automation.steps[run.step_index];
@@ -293,22 +311,24 @@ async function handleAction(runId: string, action: string, contact: Contact) {
   if (action.startsWith("PICK.")) action = step.type === "opening_dm" ? "OPEN" : "NEXT";
   const to = picked ? afterChoice(automation.steps, run.step_index, picked.key) : nextStep(automation.steps, run.step_index);
   const pick = picked && { pick: pathOf(step, picked.key) };
+  const goOn = (moved: Run) => executeRun(run.id, { run: moved, automation, contact });
 
   switch (action) {
     case "OPEN": {
       if (step.type !== "opening_dm" && run.waiting_for !== "open") return;
-      if (!(await claimAdvance(run, to, { data: { ...run.data, opened: true } }))) return;
+      const [moved] = await Promise.all([claimAdvance(run, to, { data: { ...run.data, opened: true } }), knowName(contact)]);
+      if (!moved) return;
       if (!run.data?.opened) await track("opened", { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id }); // a tap on a link button counted already
       if (picked || (run.data?.opened && buttonAction(step) === "next")) await track("next_tapped", { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id, meta: { tap: 0, ...pick } }); // after a follow check, which counted as "opened"
-      await refreshProfile(contact);
-      return executeRun(run.id);
+      return goOn(moved);
     }
     case "NEXT": {
       if (step.type !== "message") return;
       await answered(run, contact);
-      if (!(await claimAdvance(run, to))) return;
-      await track("next_tapped", { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id, meta: { tap: nextNumber(automation.steps, run.step_index), ...pick } });
-      return executeRun(run.id);
+      const moved = await claimAdvance(run, to);
+      if (!moved) return;
+      await Promise.all([track("next_tapped", { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id, meta: { tap: nextNumber(automation.steps, run.step_index), ...pick } }), goOn(moved)]);
+      return;
     }
     case "FOLLOWED": {
       if (step.type !== "follow_gate") return;
@@ -317,13 +337,13 @@ async function handleAction(runId: string, action: string, contact: Contact) {
       const about = { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id };
       if (!run.data?.opened) { // the check was the first message: they answered, so from now on normal DMs are allowed
         run.data = { ...run.data, opened: true };
-        await db().from("runs").update({ data: run.data }).eq("id", run.id);
-        await track("opened", about);
+        await Promise.all([db().from("runs").update({ data: run.data }).eq("id", run.id), track("opened", about)]);
       }
       if (follows) {
-        if (!(await claimAdvance(run, afterChoice(automation.steps, run.step_index, "new")))) return;
-        await track("follow_confirmed", { ...about, meta: { after_gate: true } });
-        return executeRun(run.id);
+        const moved = await claimAdvance(run, afterChoice(automation.steps, run.step_index, "new"));
+        if (!moved) return;
+        await Promise.all([track("follow_confirmed", { ...about, meta: { after_gate: true } }), goOn(moved)]);
+        return;
       }
       await db().from("runs").update({ status: "waiting", attempts: run.attempts + 1, updated_at: new Date().toISOString() }).eq("id", run.id);
       await track(follows === null ? "follow_unknown" : "follow_not_confirmed", about);
@@ -333,10 +353,8 @@ async function handleAction(runId: string, action: string, contact: Contact) {
     case "SKIP_EMAIL": {
       if (step.type !== "ask_email") return;
       await answered(run, contact);
-      if (await claimAdvance(run, nextStep(loaded.automation.steps, run.step_index))) {
-        await track("email_skipped", { automation_id: automation.id, contact_id: contact.id, run_id: run.id });
-        return executeRun(run.id);
-      }
+      const moved = await claimAdvance(run, nextStep(automation.steps, run.step_index));
+      if (moved) await Promise.all([track("email_skipped", { automation_id: automation.id, contact_id: contact.id, run_id: run.id }), goOn(moved)]);
       return;
     }
     case "NL_YES":
@@ -347,19 +365,19 @@ async function handleAction(runId: string, action: string, contact: Contact) {
       // Yes without their address: it is asked next, so the thank-you can wait.
       const asksEmail = stepsAfter(automation.steps, run.step_index, splits(step) && yes ? "yes" : undefined).some((s) => s.type === "ask_email");
       // "Maybe later" before the email question: don't ask for the address either, just send what they came for.
-      if (!(await claimAdvance(run, afterChoice(automation.steps, run.step_index, yes ? "yes" : "no"), !yes && asksEmail ? { data: { ...run.data, no_email: true } } : {}))) return;
+      const moved = await claimAdvance(run, afterChoice(automation.steps, run.step_index, yes ? "yes" : "no"), !yes && asksEmail ? { data: { ...run.data, no_email: true } } : {});
+      if (!moved) return;
       if (yes) {
-        await db()
-          .from("contacts")
-          .update({ newsletter_status: "subscribed", newsletter_consent_at: new Date().toISOString(), newsletter_consent_text: step.text })
-          .eq("id", contact.id);
+        const consent = { newsletter_status: "subscribed" as const, newsletter_consent_at: new Date().toISOString(), newsletter_consent_text: step.text };
+        await db().from("contacts").update(consent).eq("id", contact.id);
+        Object.assign(contact, consent);
         await track("newsletter_optin", { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id });
         if (step.yes_reply && (contact.email || !asksEmail)) await sendText(contact, fill(step.yes_reply, vars(contact, automation)));
       } else {
         await track("newsletter_declined", { automation_id: automation.id, contact_id: contact.id, run_id: run.id });
         if (step.no_reply) await sendText(contact, fill(step.no_reply, vars(contact, automation)));
       }
-      return executeRun(run.id);
+      return goOn(moved);
     }
   }
 }

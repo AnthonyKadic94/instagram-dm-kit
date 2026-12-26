@@ -167,6 +167,20 @@ export type IgMedia = {
   shares_count?: number;
 };
 
+/** The ids of the newest posts. */
+export async function newestPosts(limit: number) {
+  const { igUserId } = await getCreds();
+  const { data } = await call<{ data?: { id: string }[] }>(`/${igUserId}/media`, { query: { fields: "id", limit: String(limit) } });
+  return (data || []).map((m) => m.id);
+}
+
+/** The newest comments under one post (not the replies to them). */
+export async function newestComments(mediaId: string) {
+  type Comment = { id: string; text?: string; timestamp: string; from?: { id: string; username?: string } };
+  const { data } = await call<{ data?: Comment[] }>(`/${mediaId}/comments`, { query: { fields: "id,text,timestamp,from{id,username}", limit: "50" } });
+  return data || [];
+}
+
 async function fetchMedia(limit: number) {
   const { igUserId } = await getCreds();
   const res = await call<{ data: IgMedia[] }>(`/${igUserId}/media`, {

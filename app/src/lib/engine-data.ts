@@ -17,11 +17,8 @@ export async function track(type: string, o: { automation_id?: string | null; co
 
 export async function upsertContact(igsid: string, patch: Record<string, unknown> = {}): Promise<Contact> {
   const now = new Date().toISOString();
-  const { data: existing } = await db().from("contacts").select("*").eq("igsid", igsid).maybeSingle();
-  if (existing) {
-    const { data } = await db().from("contacts").update({ ...stripNulls(patch), last_interaction_at: now }).eq("id", existing.id).select("*").single();
-    return data as Contact;
-  }
+  const { data: existing } = await db().from("contacts").update({ ...stripNulls(patch), last_interaction_at: now }).eq("igsid", igsid).select("*").maybeSingle();
+  if (existing) return existing as Contact;
   const { data, error } = await db().from("contacts").insert({ igsid, ...stripNulls(patch), last_interaction_at: now }).select("*").single();
   if (error) {
     // race with a parallel insert: read it back
@@ -50,7 +47,9 @@ export function vars(contact: Contact, automation: Automation) {
 
 export const pb = (runId: string, action: string) => `RUN:${runId}:${action}`;
 
-export async function loadRun(runId: string) {
+export type Loaded = { run: Run; automation: Automation; contact: Contact };
+
+export async function loadRun(runId: string): Promise<Loaded | null> {
   const { data: run } = await db().from("runs").select("*").eq("id", runId).maybeSingle();
   if (!run) return null;
   const [{ data: automation }, { data: contact }] = await Promise.all([
@@ -61,16 +60,16 @@ export async function loadRun(runId: string) {
   return { run: run as Run, automation: automation as Automation, contact: contact as Contact };
 }
 
-/** Moves a waiting run to step `to` (nextStep or afterChoice), exactly once (protects against double taps / duplicate webhooks). */
-export async function claimAdvance(run: Run, to: number, extra: Record<string, unknown> = {}) {
+/** Moves a waiting run to step `to` (nextStep or afterChoice), exactly once (protects against double taps / duplicate webhooks). Gives the run as it is now, or null when someone else was first. */
+export async function claimAdvance(run: Run, to: number, extra: Record<string, unknown> = {}): Promise<Run | null> {
   const { data } = await db()
     .from("runs")
     .update({ step_index: to, status: "active", waiting_for: null, attempts: 0, updated_at: new Date().toISOString(), ...extra })
     .eq("id", run.id)
     .eq("step_index", run.step_index)
     .eq("status", run.status)
-    .select("id");
-  return !!data?.length;
+    .select("*");
+  return (data?.[0] as Run | undefined) ?? null;
 }
 
 export async function wait(run: Run, waitingFor: string, extra: Record<string, unknown> = {}) {
@@ -88,8 +87,7 @@ export function profileIsOld(c: { username: string | null } & WithCustom) {
 /** Gets name, picture and follow status from Instagram. Only works for people who messaged us. */
 export async function refreshProfile(contact: Pick<Contact, "id" | "igsid">) {
   try {
-    const p = await ig.getProfile(contact.igsid);
-    const { data: now } = await db().from("contacts").select("custom").eq("id", contact.id).single();
+    const [p, { data: now }] = await Promise.all([ig.getProfile(contact.igsid), db().from("contacts").select("custom").eq("id", contact.id).single()]);
     const patch = {
       ...stripNulls({ username: p.username, name: p.name, is_follower: p.is_user_follow_business, follower_checked_at: new Date().toISOString() }),
       custom: { ...((now as WithCustom | null)?.custom || {}), pic: p.profile_pic || "", pic_at: new Date().toISOString() },

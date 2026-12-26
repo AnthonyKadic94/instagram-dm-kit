@@ -2,7 +2,7 @@ import { after } from "next/server";
 import { db } from "@/lib/supabase/admin";
 import { verifySignature } from "@/lib/instagram";
 import { dedupeKey, type WebhookPayload } from "@/lib/engine";
-import { processStoredEvent } from "@/lib/queue";
+import { handleClaimed } from "@/lib/queue";
 
 export const maxDuration = 60;
 
@@ -42,11 +42,11 @@ export async function POST(req: Request) {
     for (const m of entry.messaging || []) singles.push({ object: payload.object, entry: [{ ...entry, changes: undefined, messaging: [m] }] });
   }
 
-  const ids: number[] = [];
+  const saved: { id: number; payload: WebhookPayload }[] = [];
   let lost = false;
   for (const p of singles) {
-    const { data, error } = await db().from("webhook_events").insert({ payload: p, dedupe_key: dedupeKey(p) }).select("id").single();
-    if (data) ids.push(data.id);
+    const { data, error } = await db().from("webhook_events").insert({ payload: p, dedupe_key: dedupeKey(p), attempts: 1 }).select("id").single();
+    if (data) saved.push({ id: data.id, payload: p });
     else if (error && error.code !== "23505") { // 23505 = duplicate, ignore
       lost = true;
       console.error("webhook store failed", error.message);
@@ -54,7 +54,7 @@ export async function POST(req: Request) {
   }
 
   after(async () => {
-    for (const id of ids) await processStoredEvent(id);
+    for (const e of saved) await handleClaimed(e.id, e.payload);
   });
   // Not saved: Meta sends it again later. What was saved is recognised then and not handled twice.
   if (lost) return new Response("Try again", { status: 500 });
