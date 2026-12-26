@@ -238,6 +238,7 @@ async function handleFreeText(run: Run, text: string, contact: Contact): Promise
       if (run.attempts >= MAX_TRIES && !(await checkFollow(contact))) return false;
       return handleAction(run.id, "FOLLOWED", contact).then(() => true);
     case "email": {
+      await answered(run, contact);
       const email = extractEmail(text);
       if (!email) {
         if (step.type === "ask_email" && step.allow_skip && saysSkip(text)) return handleAction(run.id, "SKIP_EMAIL", contact).then(() => true);
@@ -265,13 +266,23 @@ async function handleFreeText(run: Run, text: string, contact: Contact): Promise
   return false;
 }
 
+/** The first DM after a comment got an answer: from now on normal DMs are allowed. */
+async function answered(run: Run, contact: Contact) {
+  if (!run.comment_id || run.data?.opened) return;
+  run.data = { ...run.data, opened: true };
+  await db().from("runs").update({ data: run.data }).eq("id", run.id);
+  await track("opened", { automation_id: run.automation_id, contact_id: contact.id, run_id: run.id, media_id: run.media_id });
+  await refreshProfile(contact);
+}
+
 async function handleAction(runId: string, action: string, contact: Contact) {
   const loaded = await loadRun(runId);
   if (!loaded || loaded.contact.id !== contact.id) return;
   const { run, automation } = loaded;
   const step = automation.steps[run.step_index];
   // A tap on the first message proves it arrived, also when Instagram's answer got lost and we thought it had failed.
-  const arrived = run.status === "failed" && ((action === "OPEN" && step?.type === "opening_dm") || (action === "FOLLOWED" && step?.type === "follow_gate" && run.step_index === 0));
+  const arrived = run.status === "failed" && ((action === "OPEN" && step?.type === "opening_dm") || (action === "FOLLOWED" && step?.type === "follow_gate" && run.step_index === 0)
+    || (!!run.comment_id && !run.data?.opened && ((action.startsWith("NL_") && step?.type === "newsletter_optin") || ((action === "NEXT" || action.startsWith("PICK.")) && step?.type === "message"))));
   // Following can take someone a few days. Their tap opens Instagram's 24 hours again, so the conversation can go on.
   const late = run.status === "expired" && action === "FOLLOWED" && step?.type === "follow_gate";
   if ((run.status !== "waiting" && !arrived && !late) || !step) return; // stale button: ignore
@@ -285,7 +296,7 @@ async function handleAction(runId: string, action: string, contact: Contact) {
 
   switch (action) {
     case "OPEN": {
-      if (step.type !== "opening_dm") return;
+      if (step.type !== "opening_dm" && run.waiting_for !== "open") return;
       if (!(await claimAdvance(run, to, { data: { ...run.data, opened: true } }))) return;
       if (!run.data?.opened) await track("opened", { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id }); // a tap on a link button counted already
       if (picked || (run.data?.opened && buttonAction(step) === "next")) await track("next_tapped", { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id, meta: { tap: 0, ...pick } }); // after a follow check, which counted as "opened"
@@ -294,6 +305,7 @@ async function handleAction(runId: string, action: string, contact: Contact) {
     }
     case "NEXT": {
       if (step.type !== "message") return;
+      await answered(run, contact);
       if (!(await claimAdvance(run, to))) return;
       await track("next_tapped", { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id, meta: { tap: nextNumber(automation.steps, run.step_index), ...pick } });
       return executeRun(run.id);
@@ -309,7 +321,7 @@ async function handleAction(runId: string, action: string, contact: Contact) {
         await track("opened", about);
       }
       if (follows) {
-        if (!(await claimAdvance(run, nextStep(loaded.automation.steps, run.step_index)))) return;
+        if (!(await claimAdvance(run, afterChoice(automation.steps, run.step_index, "new")))) return;
         await track("follow_confirmed", { ...about, meta: { after_gate: true } });
         return executeRun(run.id);
       }
@@ -320,6 +332,7 @@ async function handleAction(runId: string, action: string, contact: Contact) {
     }
     case "SKIP_EMAIL": {
       if (step.type !== "ask_email") return;
+      await answered(run, contact);
       if (await claimAdvance(run, nextStep(loaded.automation.steps, run.step_index))) {
         await track("email_skipped", { automation_id: automation.id, contact_id: contact.id, run_id: run.id });
         return executeRun(run.id);
@@ -329,6 +342,7 @@ async function handleAction(runId: string, action: string, contact: Contact) {
     case "NL_YES":
     case "NL_NO": {
       if (step.type !== "newsletter_optin") return;
+      await answered(run, contact);
       const yes = action === "NL_YES";
       // Yes without their address: it is asked next, so the thank-you can wait.
       const asksEmail = stepsAfter(automation.steps, run.step_index, splits(step) && yes ? "yes" : undefined).some((s) => s.type === "ask_email");

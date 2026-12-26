@@ -3,13 +3,13 @@ import * as ig from "./instagram";
 import { appUrl } from "./email";
 import { fill } from "./variables";
 import { logMessage, pb, settings, track, vars } from "./engine-data";
-import { choices, pathOf, splits, type Automation, type Contact, type Run, type Step } from "./types";
+import { choices, pathOf, PLAIN_TEXT_MAX, splits, type Automation, type Contact, type Run, type Step } from "./types";
 
 /* Sending DMs. Everything sent is also saved for the inbox. */
 
-export async function sendText(contact: Contact, text: string) {
+export async function sendText(contact: Contact, text: string, recipient?: ig.Recipient) {
   try {
-    const r = await ig.sendText({ id: contact.igsid }, text);
+    const r = await ig.sendText(recipient || { id: contact.igsid }, text);
     await logMessage(contact.id, "out", text, undefined, r.message_id);
   } catch (e) {
     await track("error", { contact_id: contact.id, meta: { where: "send_text", message: String(e) } });
@@ -37,8 +37,29 @@ export function stepButtons(run: Run, automation: Automation, only: "OPEN" | "NE
   });
 }
 
+/**
+ * Any message, with or without buttons. As the first DM after a comment it goes out as the answer to that comment (recipient): the
+ * only one Instagram allows until they answer. If Instagram refuses the buttons there, they are written in the text instead.
+ */
+export async function sendStep(contact: Contact, step: Step, text: string, buttons: ig.Button[], first?: { recipient: ig.Recipient; about: Parameters<typeof track>[1] }) {
+  if (!buttons.length) await sendText(contact, first ? fitBytes(text, PLAIN_TEXT_MAX) : text, first?.recipient);
+  else {
+    try {
+      await sendButtons(contact, text, buttons, first?.recipient);
+    } catch (e) {
+      if (!first || ig.isUnreachable(e)) throw e;
+      const links = buttons.flatMap((b) => (b.type === "web_url" ? [`${b.title}: ${b.url}`] : []));
+      const tail = `\n\n${[...links, ...(buttons.some((b) => b.type === "postback") ? [askInText(step)] : [])].join("\n")}`;
+      await sendText(contact, fitBytes(text, PLAIN_TEXT_MAX - Buffer.byteLength(tail)) + tail, first.recipient);
+      await track("error", { ...first.about, meta: { where: "first_dm_template", message: String(e), recovered: true } });
+    }
+  }
+  if (first) await track("dm_sent", first.about);
+}
+
 /** Instead of the buttons, when Instagram refuses them: what they can write back. */
 export function askInText(step: Step) {
+  if (step.type === "newsletter_optin") return 'Reply "yes" or "no" 👇';
   const names = choices(step).filter((c) => c.action === "next").map((c, i) => `${i + 1}. ${c.label}`);
   return names.length > 1 ? `Reply with a number:\n${names.join("\n")}` : 'Just reply "yes" here and I\'ll send it 👇';
 }

@@ -16,7 +16,7 @@ import { authClient } from "@/lib/supabase/server";
 import { db } from "@/lib/supabase/admin";
 import { complete, MISSING, missingSetup, ownerDetails, saveDetails } from "@/lib/details";
 import { sendTestEmail, senderReady } from "@/lib/email";
-import { automationSchema, flowProblems, mediaIds, startsRight, type Automation } from "@/lib/types";
+import { automationSchema, cleanStep, draftStep, flowProblems, mediaIds, withHttps, type Automation, type Step } from "@/lib/types";
 import { archive, unarchive } from "@/lib/archive";
 import { fileUrl, libraryItem } from "@/lib/library";
 import { attachmentType, textProblem } from "@/lib/library-items";
@@ -55,26 +55,17 @@ export async function logout() {
 export async function saveAutomation(id: string | null, json: string): Promise<{ ok: boolean; error?: string; id?: string }> {
   await requireOwner();
   const input = JSON.parse(json);
-  input.resource_url = withHttps(input.resource_url);
-  for (const s of input.steps || []) {
-    s.link_url = withHttps(s.link_url);
-    if (!s.link_url) delete s.link_url;
-    if (!s.link_label) delete s.link_label;
-    for (const b of s.more_buttons || []) {
-      b.link_url = withHttps(b.link_url);
-      if (!b.link_url) delete b.link_url;
-    }
-  }
-  const parsed = automationSchema.safeParse(input);
-  if (!parsed.success) return { ok: false, error: parsed.error.issues.map(issueText).join(" ") };
-  const row = { ...parsed.data, keywords: parsed.data.keywords.map((k) => k.trim()).filter(Boolean), updated_at: new Date().toISOString() };
-  if (!startsRight(row)) return { ok: false, error: "Start with a First message, or with a Follow check and then a First message. Instagram allows only one DM until the person taps a button or replies." };
-  if (row.match_mode !== "any" && row.keywords.length === 0) return { ok: false, error: "Add at least one keyword (or choose 'any text')." };
+  // Saving always works, also when it isn't finished. Only something live has to be right.
+  const steps = Array.isArray(input.steps) ? input.steps.map((s: Step) => draftStep(cleanStep(s))) : [];
+  if (steps.includes(null)) return { ok: false, error: `Message ${steps.indexOf(null) + 1} can't be saved. Remove it and add it again.` };
+  const parsed = automationSchema.safeParse({ ...input, name: String(input.name ?? "").trim() || "Untitled automation", resource_url: withHttps(input.resource_url), steps: [] });
+  if (!parsed.success) return { ok: false, error: parsed.error.issues.map((e) => `${e.path.join(".")}: ${e.message}`).join(" ") };
+  const row = { ...parsed.data, steps: steps as Step[], keywords: parsed.data.keywords.map((k) => k.trim()).filter(Boolean), updated_at: new Date().toISOString() };
   if (row.active) {
-    const problem = problemText(row);
-    if (problem) return { ok: false, error: `Can't go live yet. ${problem}` };
-    // One that is live already stays live: only turning it on asks for this.
+    // One that is live already stays live: only turning it on asks for the settings.
     const { data: before } = id ? await db().from("automations").select("active").eq("id", id).single() : { data: null };
+    const problem = problemText(row);
+    if (problem) return { ok: false, error: before?.active ? `This is live, so it has to work. ${problem}` : `Can't go live yet. ${problem}` };
     const missing = before?.active ? null : await missingFor(row.steps);
     if (missing) return { ok: false, error: `${missing}.` };
   }
@@ -105,7 +96,7 @@ export async function renameAutomation(id: string, name: string): Promise<string
 export async function toggleAutomation(id: string, active: boolean): Promise<string | null> {
   await requireOwner();
   if (active) {
-    const { data } = await db().from("automations").select("trigger_type, steps, resource_url, media_id").eq("id", id).single();
+    const { data } = await db().from("automations").select("trigger_type, match_mode, keywords, steps, resource_url, media_id").eq("id", id).single();
     const problem = data && problemText(data as Automation);
     if (problem) return `Can't go live yet. ${problem}`;
     const missing = data && (await missingFor((data as Automation).steps));
@@ -126,19 +117,6 @@ async function missingFor(steps: Automation["steps"]) {
 function problemText(a: Parameters<typeof flowProblems>[0]) {
   const p = flowProblems(a)[0];
   return p ? (p.step === null ? p.message : `Message ${p.step + 1}: ${p.message}`) : null;
-}
-
-function issueText(i: { path: PropertyKey[]; message: string }) {
-  const [root, index, field] = i.path;
-  const names: Record<string, string> = { text: "write the message text.", button_label: "give the button a name (max 20 characters).", link_label: "the button name can be max 20 characters.", link_url: "the link is not valid.", more_buttons: "check the names (max 20 characters) and links of the buttons.", tag: "fill in the tag." };
-  if (root === "steps" && typeof index === "number") return `Message ${index + 1}: ${names[String(field)] ?? `${String(field)}: ${i.message}`}`;
-  return root === "name" ? "Give the automation a name." : `${i.path.join(".")}: ${i.message}`;
-}
-
-/** "drive.google.com/x" → "https://drive.google.com/x" */
-function withHttps(url: unknown) {
-  const u = typeof url === "string" ? url.trim() : "";
-  return !u || /^[a-z][a-z0-9+.-]*:/i.test(u) ? u : `https://${u}`;
 }
 
 export async function duplicateAutomation(id: string) {

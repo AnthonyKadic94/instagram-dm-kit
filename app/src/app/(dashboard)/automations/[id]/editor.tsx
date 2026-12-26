@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useTransition, type ReactNode } from "reac
 import { flushSync } from "react-dom";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { buttonAction, choices, directSteps, EMAIL_TEXTS, flowProblems, hasLink, mediaIds, missingPermission, needsReel, nextStep, NO_REEL, opensWithLink, pathOf, REEL_FIRST, splits, stepsAfter, type Automation, type Step, type StepType } from "@/lib/types";
+import { buttonAction, choices, directSteps, EMAIL_TEXTS, firstDm, flowProblems, hasLink, mediaIds, missingPermission, needsReel, nextStep, NO_REEL, opensWithLink, pathOf, REEL_FIRST, splits, stepsAfter, type Automation, type Step, type StepType } from "@/lib/types";
 import { MISSING, missingSetup } from "@/lib/details";
 import type { IgMedia } from "@/lib/instagram";
 import type { LibraryEntry } from "@/lib/library-items";
@@ -25,17 +25,21 @@ import { FILL_AREA, Variables, type Variable } from "./variables";
 import { useEdits, useUnsavedGuard } from "./unsaved-guard";
 import { ReplyPills, withDraft } from "./reply-pills";
 import { StepFields } from "./step-fields";
+import { FLOW_COOKIE } from "@/lib/small-menu";
 import { Flow } from "./flow";
-import { append, below, lost, removeButton, sameLine, splitAnswers, tidy, without } from "./paths";
+import { FlowMap, type Place } from "./flow-map";
+import { append, below, insert, lost, removeButton, sameLine, splitAnswers, tidy, without } from "./paths";
 import { buttonTooLong, deliveryOf, EMAIL_STEPS, lateFollowCheck, newStep, STEP_INFO, withFollowCheck, type Delivery } from "./steps";
 
-export default function Editor({ initial, media, mediaError, ready, library, results }: { initial: Automation; media: IgMedia[]; mediaError: string | null; /** What is filled in under Settings. */ ready: { details: boolean; sender: boolean }; library: LibraryEntry[]; /** Null while it is new. */ results: ReactNode }) {
+export default function Editor({ initial, media, mediaError, ready, library, results, visual: startVisual }: { initial: Automation; media: IgMedia[]; mediaError: string | null; /** What is filled in under Settings. */ ready: { details: boolean; sender: boolean }; library: LibraryEntry[]; /** Null while it is new. */ results: ReactNode; /** How part 3 was shown last time on this device. */ visual: boolean }) {
   const [begun] = useState<Automation>(() => ({ ...initial, steps: tidy(initial.steps) })); // every message gets its id
   const [a, setA] = useState(begun);
   // A saved automation opens as an overview; tap a card to change it.
   const [opened, setOpened] = useState<Set<string>>(() => new Set(initial.id ? [] : begun.steps.map((s) => s.id!)));
   /** A change that would also take away the messages below a button: that is asked first. */
   const [askLost, setAskLost] = useState<{ steps: Step[]; count: number } | null>(null);
+  const [visual, setVisual] = useState(startVisual); // part 3 as a drawing instead of cards below each other
+  const [editing, setEditing] = useState<string | null>(null); // the message that is open on top of the drawing
   const [keywords, setKeywords] = useState(initial.keywords.join(", "));
   const [error, setError] = useState<string | null>(null);
   const { saved, changed, begin } = useEdits();
@@ -75,7 +79,10 @@ export default function Editor({ initial, media, mediaError, ready, library, res
   };
   const putSteps = (steps: Step[]) => {
     const fresh = steps.filter((s) => !a.steps.some((x) => x.id === s.id));
-    if (fresh.length === 1) setOpened((o) => new Set(o).add(fresh[0].id!)); // a new message opens at once
+    if (fresh.length === 1) { // a new message opens at once
+      setOpened((o) => new Set(o).add(fresh[0].id!));
+      if (visual) setEditing((open) => open ?? fresh[0].id!);
+    }
     set("steps", steps);
   };
   /** Puts every message in its place first; asks when some would get lost. */
@@ -174,9 +181,11 @@ export default function Editor({ initial, media, mediaError, ready, library, res
 
   const draft = needsReel(a);
   const missing = missingSetup(a.steps, ready);
-  const first = draft ? REEL_FIRST : missing ? MISSING[missing].short : null; // what has to happen before it can be turned on
+  const problems = flowProblems({ ...a, keywords: keywords.split(",") });
+  const wrong = problems[0] && (problems[0].step === null ? problems[0].message : `Finish message ${problems[0].step + 1} first`);
+  const first = draft ? REEL_FIRST : missing ? MISSING[missing].short : wrong || null; // what has to happen before it can be turned on
   function save(activate?: boolean, then?: () => void) {
-    if (draft ? (activate ?? a.active) : missing && activate) {
+    if (draft ? (activate ?? a.active) : (missing || wrong) && activate) {
       guard.stay();
       setTried(true);
       nudge(liveSwitch.current);
@@ -229,7 +238,6 @@ export default function Editor({ initial, media, mediaError, ready, library, res
   };
   const usesName = JSON.stringify([a.steps, a.public_replies]).includes("{resource_title}");
   const firstLink = a.steps.findIndex((s) => buttonAction(s) === "link");
-  const problems = flowProblems(a);
   // {email} is only known once they have sent it, so only after that question.
   const variables = (i: number): Variable[] => [
     { code: "first_name", label: "First name" },
@@ -254,6 +262,24 @@ export default function Editor({ initial, media, mediaError, ready, library, res
   const addOn = (t: StepType, path?: string) => {
     if (t === "ask_email" && delivery === "direct") setTellConsent(true);
     putSteps(append(a.steps, t === "deliver" && delivery === "direct" ? ({ ...newStep(t), send_email: false } as Step) : newStep(t), path));
+  };
+  /** For the plus on a line of the drawing. */
+  const addableAt = ({ path, before }: Place): StepType[] => {
+    const probe = insert(a.steps, { type: "tag", tag: "x", id: "probe" }, path, before);
+    const i = probe.findIndex((s) => s.id === "probe");
+    // Anyone who comes past here can only get these once.
+    const once = new Set([...sameLine(a.steps, path), ...stepsAfter(probe, i)].map((s) => s.type));
+    const types = (Object.keys(STEP_INFO) as StepType[]).filter((t) => t !== "opening_dm" && !(["ask_email", "follow_gate", "newsletter_optin"].includes(t) && once.has(t)) && (t !== "newsletter_optin" || once.has("ask_email") || delivery === "email"));
+    const opening = !a.steps.some((s) => s.type === "opening_dm") && (i === 0 || firstDm({ trigger_type: a.trigger_type, steps: probe }, i));
+    return opening ? ["opening_dm", ...types] : types;
+  };
+  const addAt = (t: StepType, { path, before }: Place) => {
+    const steps = insert(a.steps, t === "deliver" && delivery === "direct" ? ({ ...newStep(t), send_email: false } as Step) : newStep(t), path, before);
+    if (t === "ask_email" && delivery === "direct") {
+      setTellConsent(true);
+      setDelivery(deliveryOf(steps)); // before the link, it is the email flow of part 2
+    }
+    putSteps(steps);
   };
   const lateCheck = lateFollowCheck(a.steps);
   const placeFollowCheck = () => putSteps(tidy(withFollowCheck(a.steps)));
@@ -310,12 +336,21 @@ export default function Editor({ initial, media, mediaError, ready, library, res
       </>
     );
   };
+  const problem = (i: number) => problems.find((p) => p.step === i)?.message ?? (i === askFirst ? "Ask for permission to email first." : undefined);
+  const edited = visual && editing ? a.steps.findIndex((s) => s.id === editing) : -1;
+  const showAs = (v: "list" | "visual") => {
+    setVisual(v === "visual");
+    setEditing(null);
+    document.cookie = `${FLOW_COOKIE}=${v}; path=/; max-age=31536000; samesite=lax`;
+  };
+  const word = a.match_mode === "any" ? "" : keywords.split(",")[0].trim();
+  const startText = { comment: "Someone comments", dm_keyword: "Someone sends a DM", story_reply: "Someone replies to a story", ref_link: "Someone opens your link" }[a.trigger_type] + (word ? ` “${word}”` : "");
   const allOpen = a.steps.length > 0 && a.steps.every((s) => opened.has(s.id!));
 
   const blocked = tried && !!first; // gone as soon as it is solved
   // Offered once nothing is missing any more. It never goes live by itself.
   const canTurnOn = !a.active && !first && !problems.length && (a.match_mode === "any" || !!keywords.trim());
-  const saveLabel = draft && !a.active ? "Save draft" : "Save";
+  const saveLabel = (draft || wrong) && !a.active ? "Save draft" : "Save";
 
   return (
     <div className="mx-auto max-w-[1400px] space-y-10 pb-44">
@@ -465,16 +500,18 @@ export default function Editor({ initial, media, mediaError, ready, library, res
       {/* ---------------- steps */}
       <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[minmax(0,1fr)_330px]">
       <section className="min-w-0 space-y-3">
-        <div className="mb-5 flex min-h-9 items-center justify-between gap-3 px-1">
+        <div className="mb-5 flex min-h-11 flex-wrap items-center gap-x-5 gap-y-3 px-1">
           <h2 className="card-title">3. Conversation flow</h2>
-          {a.steps.length > 1 && <button type="button" className="btn btn-sm" onClick={() => setOpened(new Set(allOpen ? [] : a.steps.map((s) => s.id!)))}>{allOpen ? "Close all" : "Open all"}</button>}
+          <Segmented small label="Show the conversation as" value={visual ? "visual" : "list"} onChange={showAs} options={[{ id: "list", label: "List" }, { id: "visual", label: "Visual" }]} />
+          {!visual && a.steps.length > 1 && <button type="button" className="btn btn-sm ml-auto" onClick={() => setOpened(new Set(allOpen ? [] : a.steps.map((s) => s.id!)))}>{allOpen ? "Close all" : "Open all"}</button>}
         </div>
-        <Flow
-          steps={a.steps} trigger={a.trigger_type} opened={opened} body={body} problem={(i) => problems.find((p) => p.step === i)?.message ?? (i === askFirst ? "Ask for permission to email first." : undefined)}
+        {visual ? <FlowMap steps={a.steps} trigger={a.trigger_type} start={startText} problem={problem} addable={addableAt} onAdd={addAt} onOpen={setEditing} /> : <Flow
+          steps={a.steps} trigger={a.trigger_type} opened={opened} body={body} problem={problem}
           onToggle={(id) => setOpened((o) => { const n = new Set(o); if (!n.delete(id)) n.add(id); return n; })}
           onSteps={(steps) => set("steps", steps)} onRemove={remove} addable={addableOn} onAdd={addOn}
-        />
+        />}
         {linkFirst && a.steps.length === 1 && <p className="text-center text-[13px] text-muted">What you add here is sent once they reply, within 24 hours.</p>}
+        {!visual && <>
         {a.steps.some((s) => !s.in && splits(s)) && <p className="pt-2 text-[13px] font-medium text-muted">Add a message for everyone, after these paths:</p>}
         <div className="flex flex-wrap gap-2">
           {addable.map((t) => (
@@ -483,9 +520,10 @@ export default function Editor({ initial, media, mediaError, ready, library, res
             </button>
           ))}
         </div>
+        </>}
       </section>
 
-      <ChatPreview a={a} keyword={a.match_mode === "any" ? "" : keywords.split(",")[0].trim()} names={Object.fromEntries(items.map((i) => [i.href, i.title]))} />
+      <ChatPreview a={a} keyword={word} names={Object.fromEntries(items.map((i) => [i.href, i.title]))} />
       </div>
 
       {a.id && (
@@ -514,6 +552,7 @@ export default function Editor({ initial, media, mediaError, ready, library, res
                 {canTurnOn && <button type="button" className="btn-primary" disabled={pending} onClick={() => save(true)}>Save & turn on</button>}
               </span>
             )}
+            {error && a.active && !saved && <button type="button" className="btn-primary" disabled={pending} onClick={() => save(false)}>Turn off & save</button>}
             {error && saved && a.id && <button type="button" className="btn" onClick={() => setError(null)}>OK</button>}
           </motion.div>
         )}
@@ -524,6 +563,10 @@ export default function Editor({ initial, media, mediaError, ready, library, res
         </button>
         <button type="button" className="btn-danger" disabled={pending} onClick={() => guard.exit && guard.leave(guard.exit)}>Leave without saving</button>
         <button type="button" className="btn" disabled={pending} onClick={guard.stay}>Keep editing</button>
+      </Popup>
+      <Popup open={edited >= 0} onCancel={() => setEditing(null)} title={edited >= 0 ? `${edited + 1}. ${STEP_INFO[a.steps[edited].type].label}` : ""} text={edited >= 0 ? STEP_INFO[a.steps[edited].type].help : ""} body={edited >= 0 && body(edited)}>
+        <button type="button" className="btn-primary" onClick={() => setEditing(null)}>Done</button>
+        <button type="button" className="btn-danger" onClick={() => { setEditing(null); void remove(edited, null); }}>Remove this message</button>
       </Popup>
       <Popup open={!!askLost} onCancel={() => setAskLost(null)} title={askLost?.count === 1 ? "Remove 1 message too?" : `Remove ${askLost?.count ?? 0} messages too?`} text={`${askLost?.count === 1 ? "The message" : "The messages"} on the path below will be removed as well.`}>
         <button type="button" className="btn-danger" onClick={() => { if (askLost) set("steps", askLost.steps); setAskLost(null); }}>Remove</button>

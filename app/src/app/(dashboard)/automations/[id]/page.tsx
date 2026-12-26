@@ -10,6 +10,7 @@ import { askedWords } from "@/lib/caption";
 import { complete, ownerDetails } from "@/lib/details";
 import { senderReady } from "@/lib/email";
 import { listLibrary } from "@/lib/library";
+import { getVisualFlow } from "@/lib/theme";
 import Editor from "./editor";
 import { ResultsView } from "./results-view";
 
@@ -77,7 +78,7 @@ export default async function AutomationPage(props: PageProps<"/automations/[id]
       <ResultsView a={automation} />
     </Suspense>
   );
-  return <Editor initial={initial} media={media} mediaError={mediaError} ready={ready} library={await library} results={results || null} />;
+  return <Editor initial={initial} media={media} mediaError={mediaError} ready={ready} library={await library} results={results || null} visual={await getVisualFlow()} />;
 }
 
 /** "Reel: first words of the caption", cut between words. */

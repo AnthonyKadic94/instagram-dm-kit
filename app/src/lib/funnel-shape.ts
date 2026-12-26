@@ -32,7 +32,7 @@ export function funnelStages(a: Pick<Automation, "trigger_type" | "steps" | "mat
     const first = a.steps[0];
     const action = first ? buttonAction(first) : "none";
     if (opensWithLink(a)) out.push({ key: "link", label: "Clicked the link in the DM", types: ["link_clicked"] });
-    else out.push({ key: "opened", label: action === "none" ? "Replied to the DM" : "Tapped the DM button", types: ["opened"] });
+    else out.push({ key: "opened", label: first && !["opening_dm", "message"].includes(first.type) ? "Answered the DM" : action === "none" ? "Replied to the DM" : "Tapped the DM button", types: ["opened"] });
   }
   for (const [i, s] of a.steps.entries()) {
     const next = waitsForTap(a.steps, i) && stepsAfter(a.steps, i).length > 0;

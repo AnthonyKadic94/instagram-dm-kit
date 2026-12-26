@@ -3,7 +3,8 @@ import { quoted } from "@/lib/caption";
 
 /** What starts it, in one sentence. */
 export function when(a: Automation) {
-  const any = a.match_mode === "any" || !a.keywords.length;
+  const any = a.match_mode === "any";
+  if (!any && !a.keywords.length) return "No keyword yet"; // a draft
   const words = quoted(a.keywords);
   if (a.trigger_type === "comment") return any ? "Someone leaves any comment" : `Someone comments ${words}`;
   if (a.trigger_type === "dm_keyword") return any ? "Someone sends you any DM" : `Someone DMs you ${words}`;
@@ -16,6 +17,7 @@ export function gets(a: Automation) {
   // The longest way through: nobody gets the messages of two paths.
   const longest = (i: number): number => (i >= a.steps.length ? 0 : ("text" in a.steps[i] ? 1 : 0) + Math.max(...(pathChoices(a.steps[i]).length ? pathChoices(a.steps[i]).map((c) => longest(afterChoice(a.steps, i, c.key))) : [longest(nextStep(a.steps, i))])));
   const n = longest(0);
+  if (!n) return "No messages yet";
   const link = a.steps.find((s) => buttonAction(s) === "link");
   const label = link && (link.type === "message" ? link.link_label : link.type === "opening_dm" || link.type === "deliver" ? link.button_label : "");
   const email = a.steps.some((s) => s.type === "ask_email") ? ", and you ask for their email" : "";

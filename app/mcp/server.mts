@@ -62,7 +62,7 @@ server.registerTool(
   "create_automation",
   {
     description:
-      "Create a comment/DM automation. If steps are omitted, uses the default flow: opening DM → follow check → permission to email → ask email → deliver. Created inactive unless active=true. Comment automations must start with an opening_dm step, or with a follow_gate and then an opening_dm. opening_dm/message buttons: button_action 'link' opens link_url (or resource_url), 'next' sends the next step, 'none' is text only. Text is max 640 characters with a button. After a comment, an opening_dm with 'link' ends the flow. An opening_dm/message can have up to 3 buttons: the first in its own fields, the others in more_buttons [{key:'b'|'c', label, action:'link'|'next', link_url}]. With two or more 'next' buttons the flow splits: give that step an id (like 's2') and put in:'s2.a' (first button), 's2.b' or 's2.c' on the steps of each path, listed right after it. Steps without 'in' after a split go to everyone. A newsletter_optin splits with split:true and paths '<id>.yes' and '<id>.no'. Text supports {first_name} {last_name} {name} {username} {email} {resource_title}.",
+      "Create a comment/DM automation. If steps are omitted, uses the default flow: opening DM → follow check → permission to email → ask email → deliver. Created inactive unless active=true. After a comment Instagram allows one DM until they tap a 'next' button or reply, so the rest waits for that. opening_dm/message buttons: button_action 'link' opens link_url (or resource_url), 'next' sends the next step, 'none' is text only. Text is max 640 characters with a button. After a comment, an opening_dm with 'link' ends the flow. An opening_dm/message can have up to 3 buttons: the first in its own fields, the others in more_buttons [{key:'b'|'c', label, action:'link'|'next', link_url}]. With two or more 'next' buttons the flow splits: give that step an id (like 's2') and put in:'s2.a' (first button), 's2.b' or 's2.c' on the steps of each path, listed right after it. Steps without 'in' after a split go to everyone. A newsletter_optin splits with split:true and paths '<id>.yes' and '<id>.no'. A follow_gate splits with split:true and paths '<id>.old' (already followed) and '<id>.new' (just followed). Text supports {first_name} {last_name} {name} {username} {email} {resource_title}.",
     inputSchema: {
       name: z.string(),
       keywords: z.array(z.string()).describe("e.g. ['agent'] – matched as whole words, case-insensitive"),
@@ -125,7 +125,7 @@ server.registerTool(
   "set_automation_active",
   { description: "Turn an automation on or off.", inputSchema: { id: z.string(), active: z.boolean() } },
   async ({ id, active }) => {
-    const { data: a, error: notFound } = await db.from("automations").select("trigger_type,steps,resource_url,media_id").eq("id", id).single();
+    const { data: a, error: notFound } = await db.from("automations").select("trigger_type,match_mode,keywords,steps,resource_url,media_id").eq("id", id).single();
     if (notFound) return fail(notFound.message);
     const problem = active && flowProblems(a as Automation)[0];
     if (problem) return fail(problem.message);

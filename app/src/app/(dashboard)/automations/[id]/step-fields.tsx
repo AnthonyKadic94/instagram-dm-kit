@@ -173,6 +173,10 @@ export function StepFields({ variables, step, a, next, nextNumber, showEmail, ow
           {text("still_not_following_text", "Message when they tap but still don't follow")}
           {buttonText("profile_button_label", "Profile button")}
           {buttonText("confirm_button_label", "Re-check button")}
+          <label className="inset flex cursor-pointer items-center justify-between gap-3 p-4 text-[15px] font-medium @xl:col-span-2">
+            <span>Other messages for new followers<span className="block text-[13px] font-normal text-muted">Someone who just followed you gets different messages than someone who already did.</span></span>
+            <input type="checkbox" role="switch" className="switch" checked={!!step.split} onChange={(e) => onChange({ split: e.target.checked })} />
+          </label>
           <div className="space-y-2 @xl:col-span-2">{typos}<Variables options={variables} /></div>
         </div></div>
       );

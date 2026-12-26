@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import john from "./john-doe.jpg";
 import { fill as fillIn, personVars } from "@/lib/variables";
-import { afterChoice, buttonAction, choices, hasLink, nextStep, pathChoices, splits, stepsAfter, textLimit, textSize, type Automation, type Step } from "@/lib/types";
+import { afterChoice, buttonAction, choices, firstDm, hasLink, pathChoices, splits, stepsAfter, textLimit, textSize, type Automation, type Step } from "@/lib/types";
 import { Segmented } from "@/components/segmented";
 import { answersUntil, buttonsOf, PERSON, play, type Answer, type Button, type Item } from "./play";
 
@@ -23,7 +23,10 @@ function conversation(a: Automation, host: (url: string | null) => string, follo
     const rest = pathChoices(s).slice(1).map((c) => `“${c.label || "Button"}”`);
     if (rest.length) note(`Tap ${rest.join(" or ")} above to see the other ${rest.length === 1 ? "path" : "paths"}`);
   };
-  for (let i = 0; i < a.steps.length; i = pathChoices(a.steps[i]).length ? afterChoice(a.steps, i, pathChoices(a.steps[i])[0].key) : nextStep(a.steps, i)) {
+  /** Nobody answered yet, so the next message has to wait for a reply. */
+  const alone = (i: number) => { const first = firstDm(a, i); return first === "yes" || (first === "maybe" && follower); };
+  const way = (s: Step) => (s.type === "follow_gate" ? (follower ? "old" : "new") : pathChoices(s)[0]?.key);
+  for (let i = 0; i < a.steps.length; i = afterChoice(a.steps, i, way(a.steps[i]))) {
     const s: Step = a.steps[i];
     const later = stepsAfter(a.steps, i);
     const last = !later.length;
@@ -50,11 +53,12 @@ function conversation(a: Automation, host: (url: string | null) => string, follo
       if (last) continue;
       const tap = buttons.find((b) => b.answer.do !== "link");
       if (tap) note(`They tap “${tap.label}”`);
-      else if (s.type === "opening_dm" && comment && a.steps[i - 1]?.type !== "follow_gate") note("As soon as they reply");
+      else if (alone(i)) note("As soon as they reply");
       others(s);
     } else if (s.type === "deliver") {
       say(s.text, a.resource_url ? [link(s.button_label || "Button", i)] : undefined);
       if (a.resource_url) note(`“${s.button_label || "Button"}” opens ${host(a.resource_url)}`);
+      if (alone(i) && !last) note("As soon as they reply");
     } else if (s.type === "follow_gate") {
       if (follower) {
         note("Follow check skipped: they already follow you");
@@ -134,33 +138,20 @@ export function ChatPreview({ a, names, keyword }: { a: Automation; names: Recor
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const fit = () => setScale(Math.min(1, el.clientWidth / BODY.width));
+    // Next to the messages the phone stays in view, so there it also has to fit in height, with the title above and the buttons underneath.
+    const tall = () => (matchMedia("(min-width: 64rem)").matches ? Math.max(0.5, (innerHeight - (checks ? 210 : 158)) / BODY.height) : 1);
+    const fit = () => setScale(Math.min(1, el.clientWidth / BODY.width, tall()));
     fit();
     const watch = new ResizeObserver(fit);
     watch.observe(el);
-    return () => watch.disconnect();
-  }, []);
+    addEventListener("resize", fit);
+    return () => { watch.disconnect(); removeEventListener("resize", fit); };
+  }, [checks]);
 
   const avatar = (size: number) => <img src={john.src} alt="" loading="lazy" style={{ width: size, height: size }} className="shrink-0 rounded-full object-cover" />;
   return (
     <section className="min-w-0 self-start lg:sticky lg:top-6">
-      <h2 className="card-title text-center">Preview on iPhone</h2>
-      <div className="mb-4 mt-3 flex flex-col items-center gap-3">
-        {checks && (
-          <div className="flex items-center gap-2.5 text-[14px] font-medium">
-            Already follows you?
-            <Segmented small label="Already follows you?" value={follower ? "yes" : "no"} onChange={(v) => { setFollower(v === "yes"); if (tried) tryIt([]); }} options={[{ id: "no", label: "No" }, { id: "yes", label: "Yes" }]} />
-          </div>
-        )}
-        {played ? (
-          <div className="flex gap-2">
-            <button type="button" className="btn btn-sm" disabled={!answers?.length} onClick={() => tryIt([])}>Start again</button>
-            <button type="button" className="btn btn-sm" onClick={() => setTried(null)}>Show whole chat</button>
-          </div>
-        ) : (
-          <button type="button" className="btn btn-sm" onClick={() => tryIt([])}>▶ Try it as John</button>
-        )}
-      </div>
+      <h2 className="card-title mb-4 text-center">Preview on iPhone</h2>
       <div ref={box} className="overflow-hidden" style={{ height: BODY.height * scale }}>
         <div className="relative left-1/2 bg-[#1b1c1f]" style={{ width: BODY.width, height: BODY.height, padding: PHONE.edge, borderRadius: PHONE.corner + PHONE.edge, marginLeft: -BODY.width / 2, transform: `scale(${scale})`, transformOrigin: "top center", boxShadow: "inset 0 0 0 3px #6f7177, inset 0 0 0 5px #2b2c30" }}>
           <div data-testid="screen" className="relative flex flex-col overflow-hidden bg-white text-black" style={{ width: PHONE.width, height: PHONE.height, borderRadius: PHONE.corner, fontFamily: '-apple-system, "SF Pro Text", system-ui, sans-serif', letterSpacing: "-0.016em", colorScheme: "light" }}>
@@ -242,6 +233,22 @@ export function ChatPreview({ a, names, keyword }: { a: Automation; names: Recor
             </div>}
           </div>
         </div>
+      </div>
+      <div className="mt-4 flex flex-col items-center gap-3">
+        {checks && (
+          <div className="flex items-center gap-2.5 text-[14px] font-medium">
+            Already follows you?
+            <Segmented small label="Already follows you?" value={follower ? "yes" : "no"} onChange={(v) => { setFollower(v === "yes"); if (tried) tryIt([]); }} options={[{ id: "no", label: "No" }, { id: "yes", label: "Yes" }]} />
+          </div>
+        )}
+        {played ? (
+          <div className="flex gap-2">
+            <button type="button" className="btn btn-sm" disabled={!answers?.length} onClick={() => tryIt([])}>Start again</button>
+            <button type="button" className="btn btn-sm" onClick={() => setTried(null)}>Show whole chat</button>
+          </div>
+        ) : (
+          <button type="button" className="btn btn-sm" onClick={() => tryIt([])}>▶ Try it as John</button>
+        )}
       </div>
     </section>
   );

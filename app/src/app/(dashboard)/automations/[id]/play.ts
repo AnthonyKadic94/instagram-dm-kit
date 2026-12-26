@@ -38,26 +38,29 @@ export function play(a: Automation, follower: boolean, answers: Answer[], where:
   };
   const next = (key?: string) => { at = key ? afterChoice(a.steps, at, key) : nextStep(a.steps, at); tries = 0; waiting = null; };
 
+  /** After a comment Instagram allows one DM; the rest waits until they write back. */
+  const mustReply = () => !opened && stepsAfter(a.steps, at).length > 0;
+
   /** Sends messages until it has to wait for an answer. */
   const run = () => {
-    for (; at < a.steps.length; next()) {
+    for (let via: string | undefined; at < a.steps.length; next(via), via = undefined) {
       const s = a.steps[at], taps = waitsForTap(a.steps, at);
       if (s.type === "opening_dm") {
         const list = choices(s);
         if (list.length === 1 && list[0].action === "next" && !comment) continue; // they wrote first, so "tap to continue" isn't needed
         say(s.text, list.length ? buttonsOf(s, at) : undefined);
-        if (taps || (!opened && stepsAfter(a.steps, at).length)) return void (waiting = "open");
+        if (taps || mustReply()) return void (waiting = "open");
       } else if (s.type === "message") {
         const list = buttonsOf(s, at).filter((b) => taps || b.answer.do === "link");
         say(s.text, list.length ? list : undefined);
-        if (taps) return void (waiting = "next");
+        if (taps || mustReply()) return void (waiting = taps ? "next" : "open");
       } else if (s.type === "follow_gate") {
-        if (follows) { named = true; note("Follow check skipped: they already follow you"); continue; }
+        if (follows) { named = true; note("Follow check skipped: they already follow you"); via = "old"; continue; }
         gate(s.text);
         return void (waiting = "follow");
       } else if (s.type === "ask_email") {
         if (email || noEmail) continue;
-        say(s.text, undefined, s.allow_skip ? [{ label: s.skip_label, answer: { do: "no" } }] : undefined);
+        say(s.text, undefined, s.allow_skip && opened ? [{ label: s.skip_label, answer: { do: "no" } }] : undefined);
         return void (waiting = "email");
       } else if (s.type === "newsletter_optin") {
         if (!email && !later(at) && !splits(s)) continue;
@@ -66,6 +69,7 @@ export function play(a: Automation, follower: boolean, answers: Answer[], where:
       } else if (s.type === "deliver") {
         say(s.text, a.resource_url ? [link(s.button_label)] : undefined);
         if (s.send_email && email && !noEmail) note(`Also sent by email to ${email}`);
+        if (mustReply()) return void (waiting = "open");
       } else if (s.type === "delay") {
         note(s.seconds < 60 ? `${s.seconds} second${s.seconds === 1 ? "" : "s"} later` : `${+(s.seconds / 60).toFixed(1)} min later`);
       }
@@ -76,10 +80,10 @@ export function play(a: Automation, follower: boolean, answers: Answer[], where:
   const act = (answer: "go" | "no", key?: string) => {
     const s = a.steps[at];
     let to = key ?? pathChoices(s)[0]?.key;
-    if (waiting === "open") opened = true;
-    else if (waiting === "follow" && s.type === "follow_gate") {
-      opened = true;
+    opened = true;
+    if (waiting === "follow" && s.type === "follow_gate") {
       if (!follows) { tries++; gate(s.still_not_following_text); return; }
+      to = "new";
     } else if (waiting === "newsletter" && s.type === "newsletter_optin") {
       to = answer === "no" ? "no" : "yes";
       const asks = later(at, splits(s) && answer === "go" ? "yes" : undefined);
@@ -102,6 +106,7 @@ export function play(a: Automation, follower: boolean, answers: Answer[], where:
     if (waiting === "follow" && (follows || tries < MAX_TRIES)) return act("go");
     if (waiting === "newsletter" && (saysYes(text) || saysNo(text))) return act(saysYes(text) ? "go" : "no");
     if (waiting === "email" && s.type === "ask_email") {
+      opened = true;
       const found = extractEmail(text);
       if (found) {
         email = found;

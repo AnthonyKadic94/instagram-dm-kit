@@ -22,7 +22,8 @@ export const dynamic = "force-dynamic";
 
 /** The word people send, as short as possible. */
 function word(a: Automation) {
-  const any = a.match_mode === "any" || !a.keywords.length;
+  const any = a.match_mode === "any";
+  if (!any && !a.keywords.length) return "No keyword yet";
   if (any) return a.trigger_type === "comment" ? "Any comment" : a.trigger_type === "ref_link" ? "Your link" : "Any message";
   return `“${a.keywords[0]}”${a.keywords.length > 1 ? ` +${a.keywords.length - 1}` : ""}`;
 }

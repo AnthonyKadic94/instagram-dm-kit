@@ -1,9 +1,9 @@
-import { buttonAction, choices, EMAIL_TEXTS, FOLLOW_TEXTS, hasLink, stepsAfter, textLimit, textSize, type Step, type StepType } from "@/lib/types";
+import { buttonAction, choices, EMAIL_TEXTS, firstDm, FOLLOW_TEXTS, hasLink, stepsAfter, textLimit, textSize, type Step, type StepType } from "@/lib/types";
 
 /* What the editor knows about each kind of step. */
 
 export const STEP_INFO: Record<StepType, { label: string; icon: string; help: string }> = {
-  opening_dm: { label: "First message", icon: "👋", help: "The DM they get right after the trigger. Instagram allows only this one message until the person taps a button that sends the next message, or replies." },
+  opening_dm: { label: "First message", icon: "👋", help: "The DM they get right after the trigger. Instagram allows one message until the person taps a button that sends the next one, or replies." },
   message: { label: "Message", icon: "💬", help: "A message with or without a button." },
   deliver: { label: "Send the link", icon: "🎁", help: "A message whose button opens your link." },
   follow_gate: { label: "Follow check", icon: "👀", help: "Checks if they follow you. If not, they get a button to your profile and a button to check again. They only get the next message once they follow you." },
@@ -49,9 +49,10 @@ export function withFollowCheck(all: Step[]): Step[] {
 }
 
 /** What moves the conversation from this step to the next one. */
-export function between(s: Step, trigger: string, afterCheck = false) {
+export function between(steps: Step[], i: number, trigger: string) {
+  const s = steps[i], first = firstDm({ trigger_type: trigger, steps }, i);
   if (buttonTooLong(s)) return "Waiting for a shorter text, or no button";
-  if (s.type === "opening_dm" && trigger === "comment" && !choices(s).some((c) => c.action === "next")) return afterCheck ? "Sent right after, or when they reply" : "When they reply"; // someone who already followed hasn't answered yet
+  if (first && ["opening_dm", "message", "deliver"].includes(s.type) && !choices(s).some((c) => c.action === "next")) return first === "maybe" ? "Sent right after, or when they reply" : "When they reply"; // someone who already followed hasn't answered yet
   if (s.type === "follow_gate") return "Once they follow you";
   if (s.type === "ask_email") return "After they send their email";
   if (s.type === "newsletter_optin") return "After they answer";

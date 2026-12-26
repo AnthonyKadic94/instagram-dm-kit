@@ -1,6 +1,6 @@
 import "server-only";
 import { cookies } from "next/headers";
-import { SMALL_COOKIE } from "./small-menu";
+import { FLOW_COOKIE, SMALL_COOKIE } from "./small-menu";
 
 export type Theme = "light" | "dark";
 export const THEME_COOKIE = "theme";
@@ -14,6 +14,7 @@ export const THEME_COLOR: Record<Theme, string> = { light: "#e4eed6", dark: "#11
 export const getHide = async () => (await cookies()).get(HIDE_COOKIE)?.value === "1";
 
 /** Settings > Appearance > Menu, for this device. "side" is on the left on a laptop, and a button at the top right on a phone. */
+export const getVisualFlow = async () => (await cookies()).get(FLOW_COOKIE)?.value === "visual";
 export const getSmallMenu = async () => (await cookies()).get(SMALL_COOKIE)?.value === "1";
 export const getMenu = async (): Promise<MenuPlace> => ((await cookies()).get(MENU_COOKIE)?.value === "side" ? "side" : "bottom");
 

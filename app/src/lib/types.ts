@@ -54,6 +54,7 @@ export const stepSchema = z.discriminatedUnion("type", [
     profile_button_label: z.string().max(BUTTON_LABEL_MAX).default(FOLLOW_TEXTS.profile_button_label),
     confirm_button_label: z.string().max(BUTTON_LABEL_MAX).default(FOLLOW_TEXTS.confirm_button_label),
     still_not_following_text: z.string().default(FOLLOW_TEXTS.still_not_following_text),
+    split: z.boolean().optional(), // who already followed ("old") and who just did ("new") each have a path of their own
   }),
   z.object({
     ...place,
@@ -213,9 +214,11 @@ export function choices(s: Step): Choice[] {
 const nextChoices = (s: Step) => choices(s).filter((c) => c.action === "next");
 
 /** The conversation splits here: two or more buttons go on in their own way. */
-export const splits = (s: Step) => (s.type === "newsletter_optin" ? !!s.split : nextChoices(s).length > 1);
-/** The buttons with a path of their own. */
-export const pathChoices = (s: Step) => (splits(s) ? nextChoices(s) : []);
+export const splits = (s: Step) => (s.type === "newsletter_optin" || s.type === "follow_gate" ? !!s.split : nextChoices(s).length > 1);
+/** No buttons, but the outcomes of the follow check. */
+const FOLLOW_PATHS: Choice[] = [{ key: "old", label: "Already follows you", action: "next" }, { key: "new", label: "Just followed you", action: "next" }];
+/** The buttons (or outcomes) with a path of their own. */
+export const pathChoices = (s: Step) => (!splits(s) ? [] : s.type === "follow_gate" ? FOLLOW_PATHS : nextChoices(s));
 export const pathOf = (s: Step, key: string) => `${s.id}.${key}`;
 /** The place of the message whose button starts this path, or -1. */
 export const parentOf = (steps: Step[], path?: string) => (path ? steps.findIndex((s) => !!s.id && s.id === path.split(".")[0]) : -1);
@@ -230,9 +233,9 @@ export function nextStep(steps: Step[], i: number): number {
 }
 
 /** Where a tap on this button goes. A path without messages goes on after the split. */
-export function afterChoice(steps: Step[], i: number, key: string): number {
+export function afterChoice(steps: Step[], i: number, key?: string): number {
   const s = steps[i];
-  const first = s?.id && splits(s) ? steps.findIndex((x, j) => j > i && x.in === pathOf(s, key)) : -1;
+  const first = key && s?.id && splits(s) ? steps.findIndex((x, j) => j > i && x.in === pathOf(s, key)) : -1;
   return first >= 0 ? first : nextStep(steps, i);
 }
 
@@ -276,12 +279,22 @@ export function buttonLink(s: Step, a: { resource_url?: string | null }): string
  * a reply for Instagram, so after such a button the next step waits until they write something back.
  */
 export function opensWithLink(a: { trigger_type: string; steps: Step[] }) {
-  return a.trigger_type === "comment" && a.steps[0]?.type === "opening_dm" && buttonAction(a.steps[0]) === "link" && !waitsForTap(a.steps, 0);
+  return a.trigger_type === "comment" && !!a.steps[0] && buttonAction(a.steps[0]) === "link" && !waitsForTap(a.steps, 0);
 }
 
-/** Instagram allows one DM after a comment, so that one has to be the first message. Only a follow check may come before it. */
-export function startsRight(a: { trigger_type: string; steps: Step[] }) {
-  return a.trigger_type !== "comment" || a.steps[a.steps[0]?.type === "follow_gate" ? 1 : 0]?.type === "opening_dm";
+/**
+ * After a comment Instagram allows one DM until they answer. Is this step that DM? "maybe" = only for people who skipped a follow
+ * check because they already followed.
+ */
+export function firstDm(a: { trigger_type: string; steps: Step[] }, i: number): "yes" | "maybe" | null {
+  if (a.trigger_type !== "comment") return null;
+  let checked = false;
+  for (let j = 0; j < a.steps.length; j = afterChoice(a.steps, j, "old")) {
+    if (j === i) return checked ? "maybe" : "yes";
+    if (a.steps[j].type === "follow_gate") checked = true;
+    else if (a.steps[j].type !== "tag" && a.steps[j].type !== "delay") return null;
+  }
+  return null;
 }
 
 /** This step is on the path of people who said no to emails. */
@@ -290,10 +303,54 @@ function afterNo(steps: Step[], i: number): boolean {
   return parent >= 0 && ((steps[parent].type === "newsletter_optin" && !!path?.endsWith(".no")) || afterNo(steps, parent));
 }
 
+/** "drive.google.com/x" → "https://drive.google.com/x" */
+export function withHttps(url: unknown) {
+  const u = typeof url === "string" ? url.trim() : "";
+  return !u || /^[a-z][a-z0-9+.-]*:/i.test(u) ? u : `https://${u}`;
+}
+/** A step as it is saved: links complete, empty fields left out. */
+export function cleanStep(step: Step): Step {
+  const s = { ...step } as Record<string, unknown> & { more_buttons?: MoreButton[] };
+  const link = (o: Record<string, unknown>) => { const { link_url, ...rest } = o; const url = withHttps(link_url); return url ? { ...rest, link_url: url } : rest; };
+  if (s.more_buttons) s.more_buttons = s.more_buttons.map((b) => link(b) as MoreButton);
+  if (!s.link_label) delete s.link_label;
+  return link(s) as unknown as Step;
+}
+const FIELD_PROBLEMS: Record<string, string> = { text: "Write the message text.", button_label: "Give the button a name (max 20 characters).", link_label: "The button name can be max 20 characters.", link_url: "The link is not valid.", more_buttons: "Check the names (max 20 characters) and links of the buttons.", tag: "Fill in the tag.", seconds: "Choose a waiting time of 1 second to 23 hours." };
+
+/**
+ * For a draft: everything can be saved, also a message without a text or with half a link. Only what the app itself needs to show
+ * it again (the kind of message, the ids) has to be right. Null when it isn't.
+ */
+export function draftStep(input: unknown): Step | null {
+  const parsed = stepSchema.safeParse(input);
+  if (parsed.success) return parsed.data;
+  const copy = structuredClone(input) as Record<PropertyKey, unknown>;
+  const undo: (() => void)[] = [];
+  for (const { path } of parsed.error.issues) {
+    let at = copy;
+    for (const key of path.slice(0, -1)) at = at?.[key] as typeof at;
+    const key = path.at(-1);
+    if (!at || key === undefined || !["string", "number"].includes(typeof at[key])) return null;
+    const own = at[key];
+    at[key] = typeof own === "number" ? 1 : "https://x.co"; // passes as a text, a name and a link, but not as an id
+    undo.push(() => {
+      let to = filled.data as unknown as Record<PropertyKey, unknown>;
+      for (const k of path.slice(0, -1)) to = to[k] as typeof to;
+      to[key] = own;
+    });
+  }
+  const filled = stepSchema.safeParse(copy);
+  if (!filled.success) return null;
+  undo.forEach((f) => f());
+  return filled.data;
+}
+
 /** Everything that would go wrong once live, in plain words. step = index in steps, or null. */
-export function flowProblems(a: { trigger_type: string; steps: Step[]; resource_url?: string | null; media_id?: string | null }): { step: number | null; message: string }[] {
+export function flowProblems(a: { trigger_type: string; match_mode?: string; keywords?: string[]; steps: Step[]; resource_url?: string | null; media_id?: string | null }): { step: number | null; message: string }[] {
   const out: { step: number | null; message: string }[] = [];
   if (needsReel(a)) out.push({ step: null, message: `${REEL_FIRST}.` });
+  if (a.keywords && a.match_mode !== "any" && !a.keywords.some((k) => k.trim())) out.push({ step: null, message: "Add a keyword first." });
   if (!a.steps.length) out.push({ step: null, message: "Add at least one message." });
   a.steps.forEach((s, step) => {
     const parent = a.steps[parentOf(a.steps, s.in)];
@@ -318,6 +375,9 @@ export function flowProblems(a: { trigger_type: string; steps: Step[]; resource_
     const empty = buttons.find((b) => b.action === "next" && afterChoice(a.steps, step, b.key) >= a.steps.length);
     if (empty) add(buttons.length > 1 ? `“${empty.label}” sends the next message, but there is none. Add one below it, or let the button open a link.` : "The button sends the next message, but there is none. Add one below, or let the button open a link.");
     if (s.type === "ask_email" && afterNo(a.steps, step)) add("They just said no to your emails, so this question is never asked. Remove it.");
+    if (out.some((p) => p.step === step)) return;
+    const wrong = stepSchema.safeParse(cleanStep(s)).error?.issues[0];
+    if (wrong) add(FIELD_PROBLEMS[String(wrong.path[0])] ?? `${wrong.path.join(".")}: ${wrong.message}`);
   });
   return out;
 }

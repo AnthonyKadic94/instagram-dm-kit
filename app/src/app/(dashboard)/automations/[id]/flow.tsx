@@ -63,7 +63,7 @@ function Line({ nodes, path, ...p }: Props & { nodes: Node[]; path?: string }) {
             <Between>{goesOn ? <>↓ Then, for everyone{path ? " on this path" : ""}</> : "End of the conversation"}</Between>
           </div>
         ) : (next || !path) ? (
-          <Between>{next || goesOn ? <>↓ {between(step, p.trigger, nodes[k - 1]?.step.type === "follow_gate")}</> : "End of the conversation"}</Between>
+          <Between>{next || goesOn ? <>↓ {between(p.steps, i, p.trigger)}</> : "End of the conversation"}</Between>
         ) : null}
       </div>
     );

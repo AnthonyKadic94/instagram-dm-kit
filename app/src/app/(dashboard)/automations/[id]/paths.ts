@@ -1,4 +1,4 @@
-import { choices, nextStep, parentOf, pathChoices, pathOf, splits, type Choice, type MoreButton, type Step } from "@/lib/types";
+import { buttonAction, choices, nextStep, parentOf, pathChoices, pathOf, splits, type Choice, type MoreButton, type Step } from "@/lib/types";
 
 /**
  * Editing a conversation that splits. The steps are one flat list (see "paths" in lib/types.ts); here they are a tree for a
@@ -39,7 +39,7 @@ export function tidy(all: Step[]): Step[] {
       const parent = steps[parentOf(steps, path)];
       if (!parent) return [];
       if (pathChoices(parent).some((c) => pathOf(parent, c.key) === path)) break;
-      const first = choices(parent).find((c) => c.action === "next");
+      const first = parent.type === "follow_gate" ? { key: "old" } : choices(parent).find((c) => c.action === "next");
       if (splits(parent) || !first || pathOf(parent, first.key) !== path) return [];
       path = parent.in;
     }
@@ -59,6 +59,12 @@ export const below = (steps: Step[], i: number): number => {
 export const without = (steps: Step[], i: number) => tidy(steps.filter((_, j) => j !== i));
 /** At the end of a path; without a path at the end of the conversation. */
 export const append = (steps: Step[], step: Step, path?: string) => tidy([...steps, at(step, path)]);
+
+/** Right before another message on the same path, or at the end of the path. */
+export function insert(steps: Step[], step: Step, path?: string, before?: string): Step[] {
+  const i = steps.findIndex((s) => !!before && s.id === before);
+  return i < 0 ? append(steps, step, path) : tidy([...steps.slice(0, i), at(step, path), ...steps.slice(i)]);
+}
 
 /** One place up or down, as you see it on the screen: also into the path of a button, and out of it. Null when it can't. */
 export function move(steps: Step[], i: number, d: -1 | 1): Step[] | null {
@@ -123,8 +129,19 @@ export function removeButton(steps: Step[], i: number, key: string): Step[] {
   return tidy(steps.filter((x) => !kids.has(x.id)).map((x) => (x.id === s.id ? first : x.in === pathOf(s, second.key) ? at(x, pathOf(s, "a")) : x)));
 }
 
-/** Yes and No each get their own messages. The email question right after it is only for who said yes, so it moves along. */
+/**
+ * Each answer gets its own messages. After the permission question, the email question is only for who said yes, so it moves along.
+ * After the follow check, the first message ("Hey …") is for who already followed: who just did had a message, so they get a thank you.
+ */
 export function splitAnswers(steps: Step[], i: number): Step[] {
   const next = nextStep(steps, i);
+  const gate = steps[i], hello = steps[next];
+  if (gate.type === "follow_gate") {
+    const split = steps.map((s, j) => (j === i ? ({ ...s, split: true } as Step) : j === next && s.type === "opening_dm" ? at(s, pathOf(gate, "old")) : s));
+    if (hello?.type !== "opening_dm") return split;
+    const link = buttonAction(hello) === "link";
+    const thanks: Step = { type: "message", text: link ? "Thanks for following! 🙌 Here it is, tap the button to open it 👇" : "Thanks for following! 🙌", ...(link ? { button_action: "link", link_label: hello.button_label, link_url: hello.link_url } : { button_action: "none" }) };
+    return append(split, thanks, pathOf(gate, "new"));
+  }
   return steps.map((s, j) => (j === i ? ({ ...s, split: true } as Step) : j === next && s.type === "ask_email" ? at(s, pathOf(steps[i], "yes")) : s));
 }

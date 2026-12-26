@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { tables } from "./fake-db";
 import { dedupeKey, processPayload } from "../src/lib/engine";
-import { automationPatch, automationSchema, defaultSteps, directSteps, flowProblems, mediaIds, missingPermission, needsReel, NO_REEL, startsRight, type Step } from "../src/lib/types";
+import { automationPatch, automationSchema, defaultSteps, directSteps, flowProblems, mediaIds, missingPermission, needsReel, NO_REEL, draftStep, firstDm, type Step } from "../src/lib/types";
 import { matchesKeyword } from "../src/lib/keywords";
 import { cleanWait, savedWait, saveWait, waitHours } from "../src/lib/wait";
 import { db } from "./fake-db";
@@ -440,7 +440,7 @@ assert.deepEqual(topped[1], directSteps()[0], "the first message stays as it was
 const lateOne = [...directSteps(), { ...newStep("follow_gate"), text: "mine" }] as any[];
 assert.deepEqual([lateFollowCheck(lateOne), lateFollowCheck(topped)], [1, -1]);
 assert.equal((withFollowCheck(lateOne)[0] as any).text, "mine", "the owner's own texts stay");
-assert.deepEqual([topped, directSteps(), [newStep("follow_gate"), newStep("deliver")], [newStep("message")]].map((steps) => startsRight({ trigger_type: "comment", steps })), [true, true, false, false]);
+assert.deepEqual([firstDm({ trigger_type: "comment", steps: topped }, 1), firstDm({ trigger_type: "comment", steps: directSteps() }, 0), firstDm({ trigger_type: "comment", steps: [...directSteps(), newStep("deliver")] }, 1), firstDm({ trigger_type: "dm_keyword", steps: directSteps() }, 0)], ["maybe", "yes", null, null]);
 {
   const auto = { ...base, id: "a-top", media_id: "MT", steps: topped, resource_url: "https://maps.example/x", cooldown_hours: 0 };
   tables.automations = [auto];
@@ -565,6 +565,26 @@ console.log(`✅ all flow assertions passed (${calls.length} Instagram API calls
     ["yes to emails", consent, false, [go, go, says("j@x.co")]],
     ["no to emails has its own message", consent, false, [go, no]],
   );
+  // The follow check splits: who just followed had a message already, so they don't get "Hey" again.
+  const gate = { ...newStep("follow_gate"), id: "s1", split: true } as Step;
+  const followers = [gate, { ...opening, in: "s1.old" } as Step, say("Thanks for following", "s1.new"), deliver];
+  chats.push(
+    ["just followed", followers, false, [go, follow, go]],
+    ["already followed", followers, true, [go]],
+    ["just followed, no message of their own", [gate, { ...opening, in: "s1.old" } as Step, deliver], false, [follow, says("done")]],
+    ["the check splits, started by a DM", followers, false, [follow, go], "dm_keyword"],
+    // The one DM after a comment can be any kind of message.
+    ["a check, then permission, then the first message", [newStep("follow_gate"), permission, ask, opening, deliver], true, [go, says("j@x.co"), go]],
+    ["the same for a new follower", [newStep("follow_gate"), permission, ask, opening, deliver], false, [follow, go, go, says("j@x.co"), go]],
+    ["permission first, answered with a word", [permission, ask, deliver], false, [says("yes"), says("j@x.co")]],
+    ["permission first: no", [permission, ask, deliver], false, [no]],
+    ["the email question first", [ask, deliver], false, [says("what?"), says("j@x.co")]],
+    ["a plain message first", [say("One"), say("Two"), deliver], false, [says("ok")]],
+    ["the link first", [deliver, say("Two")], false, [says("ok")]],
+    ["a message with a button first", [more, deliver], false, [go]],
+    ["a message that splits first", split.slice(1), false, [pick("b"), pick("a")]],
+    ["the check splits later on", [opening, { ...gate, id: "s2" } as Step, say("Welcome", "s2.new"), say("Hi again", "s2.old"), deliver], true, [go]],
+  );
   let n = 0;
   for (const [name, steps, follower, answers, trigger = "comment"] of chats) {
     const auto = { ...base, id: `play${++n}`, trigger_type: trigger, keywords: ["agent"], match_mode: "contains", media_id: trigger === "comment" ? "MP" : null, steps, resource_url: "https://x.y/z", resource_title: "the map", cooldown_hours: 0 };
@@ -590,6 +610,18 @@ console.log(`✅ all flow assertions passed (${calls.length} Instagram API calls
     assert.equal(shown.waiting?.for ?? null, tables.runs.at(-1)!.waiting_for ?? null, `${name}: waits for the same`);
     assert.ok(real.length > 1, name);
   }
+  // the very first DM really goes out as the answer to the comment, also when Instagram refuses its buttons
+  for (const refuse of [false, true]) {
+    tables.automations = [{ ...base, id: "nl-first", trigger_type: "comment", media_id: "MP", keywords: ["agent"], steps: [permission, ask, deliver], resource_url: "https://x.y/z", cooldown_hours: 0 }]; tables.contacts = []; tables.runs = [];
+    rejectTemplates = refuse;
+    await processPayload(comment(`nl-first-${refuse}`, "agent", "USER1", "MP"));
+    rejectTemplates = false;
+    assert.deepEqual(sends().at(-1)!.body.recipient, { comment_id: `nl-first-${refuse}` });
+    if (refuse) assert.match(sends().at(-1)!.body.message.text, /Reply "yes" or "no"/);
+    await processPayload(postbackFor("NL_YES"));
+    assert.ok(sends().at(-1)!.body.recipient.id, "after the answer, normal DMs");
+    assert.equal(tables.events.filter((e) => e.run_id === tables.runs[0].id && e.type === "opened").length, 1);
+  }
   // an old button never chooses something in a later message
   tables.automations = [{ ...base, id: "old", trigger_type: "comment", media_id: "MP", keywords: ["agent"], steps: split, resource_url: "https://x.y/z", cooldown_hours: 0 }]; tables.contacts = []; tables.runs = [];
   await processPayload(comment("old1", "agent", "USER1", "MP"));
@@ -600,8 +632,16 @@ console.log(`✅ all flow assertions passed (${calls.length} Instagram API calls
   assert.equal(sends().length, sent);
   assert.equal(tables.events.filter((e) => e.type === "next_tapped").at(-1)!.meta.pick, "s1.b");
 
+  /* ---- a draft can always be saved, and says what is left before it can go live */
+  const half = [{ ...newStep("message") }, { ...newStep("message"), text: "Hi", button_action: "link", link_label: "Open", link_url: "not a link" }, { type: "tag", tag: "" }, { ...menu, more_buttons: [{ key: "b", label: "x".repeat(30), action: "link", link_url: "a b" }] }, { type: "delay", seconds: 0 }] as Step[];
+  assert.deepEqual(half.map((s) => draftStep(s)), half, "kept exactly as it was typed");
+  assert.deepEqual([draftStep({ type: "nonsense" }), draftStep({ ...newStep("message"), id: "NOT OK!" }), draftStep(null), draftStep({ type: "message" })], [null, null, null, null]);
+  assert.deepEqual(flowProblems({ trigger_type: "dm_keyword", steps: half }).map((p) => p.step), [0, 1, 2, 3, 4]);
+  assert.deepEqual(flowProblems({ trigger_type: "dm_keyword", match_mode: "contains", keywords: [" "], steps: [say("x")] }).map((p) => p.message), ["Add a keyword first."]);
+  assert.deepEqual(flowProblems({ trigger_type: "dm_keyword", steps: [say("x", undefined, { button_action: "link", link_label: "Go", link_url: "drive.google.com/x" })] }), [], "a link without https:// is completed when saving");
+
   /* ---- moving, adding and removing messages in a conversation that splits */
-  const { addButton, append, below, move, removeButton, splitAnswers, tidy, without } = await import("../src/app/(dashboard)/automations/[id]/paths");
+  const { addButton, append, below, move, insert, removeButton, splitAnswers, tidy, without } = await import("../src/app/(dashboard)/automations/[id]/paths");
   const names = (list: Step[]) => list.map((s) => `${"text" in s ? s.text.split(" ")[0] : s.type}${s.in ? `@${s.in}` : ""}`).join(" ");
   const base2 = tidy([say("Q", undefined, { id: "s1", button_action: "next", link_label: "A", more_buttons: [{ key: "b", label: "B", action: "next" }] }), say("a1", "s1.a"), say("b1", "s1.b"), say("end")]);
   assert.equal(names(base2), "Q a1@s1.a b1@s1.b end");
@@ -618,6 +658,15 @@ console.log(`✅ all flow assertions passed (${calls.length} Instagram API calls
   const own = tidy(splitAnswers(tidy([opening, permission, ask, deliver]), 1));
   assert.deepEqual(own.map((s) => [s.type, s.in]), [["opening_dm", undefined], ["newsletter_optin", undefined], ["ask_email", "s2.yes"], ["deliver", undefined]]);
   assert.deepEqual(tidy(own.map((s) => (s.type === "newsletter_optin" ? { ...s, split: false } : s))).map((s) => s.in), [undefined, undefined, undefined, undefined], "and back again");
+  assert.equal(names(insert(base2, say("new"), "s1.b", "s3")), "Q a1@s1.a new@s1.b b1@s1.b end", "right before a message on a path");
+  assert.equal(names(insert(base2, say("new"), undefined, "s4")), "Q a1@s1.a b1@s1.b new end");
+  assert.equal(names(insert(base2, say("new"), "s1.a")), "Q a1@s1.a new@s1.a b1@s1.b end");
+  const checked = tidy(splitAnswers(tidy([newStep("follow_gate"), ...directSteps()]), 0)) as any[];
+  assert.deepEqual(checked.map((s) => [s.type, s.in]), [["follow_gate", undefined], ["opening_dm", "s1.old"], ["message", "s1.new"]]);
+  assert.deepEqual([checked[2].button_action, checked[2].link_label], ["link", "Open it"]);
+  assert.deepEqual(flowProblems({ trigger_type: "comment", steps: checked, resource_url: "https://x.y" }), []);
+  assert.ok(automationSchema.safeParse({ name: "x", steps: checked }).success);
+  assert.deepEqual(tidy(checked.map((s, i) => (i ? s : { ...s, split: false }))).map((s) => [s.type, s.in]), [["follow_gate", undefined], ["opening_dm", undefined]], "and back again");
   const three = tidy(append(base2.map((s, i) => (i ? s : addButton(s as any))), say("c1"), "s1.c"));
   assert.equal(names(removeButton(three, 0, "a")), "Q b1@s1.a c1@s1.c end", "the others keep their own messages");
   assert.deepEqual(flowProblems({ trigger_type: "dm_keyword", steps: [say("x", "s9.a")] }).map((p) => p.message), ["This message belongs to a button that isn't there."]);

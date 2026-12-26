@@ -4,7 +4,7 @@ import * as ig from "./instagram";
 import { appUrl, sendResourceEmail } from "./email";
 import { fill } from "./variables";
 import { checkFollow, claimAdvance, loadRun, logMessage, pb, track, vars, wait } from "./engine-data";
-import { askInText, fitBytes, profileUrl, sendButtons, sendFollowGate, sendText, stepButtons } from "./engine-send";
+import { askInText, fitBytes, profileUrl, sendButtons, sendFollowGate, sendStep, sendText, stepButtons } from "./engine-send";
 import { afterChoice, buttonAction, choices, nextStep, PLAIN_TEXT_MAX, splits, stepsAfter, waitsForTap, type Contact, type Run, type Step } from "./types";
 
 /* Runs a conversation step by step, and tries again when something went wrong. */
@@ -26,6 +26,10 @@ export async function executeRun(runId: string): Promise<void> {
     const v = vars(contact, automation);
     const next = nextStep(automation.steps, run.step_index);
     const meta = { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id };
+
+    // Nobody answered yet: whatever comes now is the one DM Instagram allows after a comment.
+    const first = run.comment_id && !run.data?.opened ? { recipient: { comment_id: run.comment_id }, about: meta } : undefined;
+    const mustReply = !!first && stepsAfter(automation.steps, run.step_index).length > 0; // the rest has to wait until they write back
 
     try {
       switch (step.type) {
@@ -101,7 +105,7 @@ export async function executeRun(runId: string): Promise<void> {
           const follows = await checkFollow(contact);
           if (follows === true) {
             await track("follow_confirmed", { ...meta, meta: { already: true } });
-            await claimAdvance(run, next);
+            await claimAdvance(run, afterChoice(automation.steps, run.step_index, "old"));
             continue;
           }
           // As the first step after a comment this is the one DM Instagram allows, so it goes out as the answer to that comment.
@@ -131,11 +135,11 @@ export async function executeRun(runId: string): Promise<void> {
             continue;
           }
           const text = fill(step.text, v);
-          if (step.allow_skip) {
+          if (step.allow_skip && !first) {
             await ig.sendQuickReplies({ id: contact.igsid }, text, [{ title: step.skip_label, payload: pb(run.id, "SKIP_EMAIL") }]);
             await logMessage(contact.id, "out", text);
           } else {
-            await sendText(contact, text);
+            await sendStep(contact, step, text, [], first);
           }
           await wait(run, "email");
           return;
@@ -143,11 +147,7 @@ export async function executeRun(runId: string): Promise<void> {
 
         case "deliver": {
           const link = `${appUrl()}/r/${run.id}`;
-          if (automation.resource_url) {
-            await sendButtons(contact, fill(step.text, v), [{ type: "web_url", title: step.button_label, url: link }]);
-          } else {
-            await sendText(contact, fill(step.text, v));
-          }
+          await sendStep(contact, step, fill(step.text, v), automation.resource_url ? [{ type: "web_url", title: step.button_label, url: link }] : [], first);
           await track("resource_delivered", meta);
           if (step.send_email && contact.email && !run.data?.no_email) {
             try {
@@ -164,6 +164,10 @@ export async function executeRun(runId: string): Promise<void> {
               await track("error", { ...meta, meta: { where: "resource_email", message: String(e) } });
             }
           }
+          if (mustReply) {
+            await wait(run, "open");
+            return;
+          }
           await claimAdvance(run, next);
           continue;
         }
@@ -174,10 +178,10 @@ export async function executeRun(runId: string): Promise<void> {
             await claimAdvance(run, afterChoice(automation.steps, run.step_index, contact.newsletter_status === "subscribed" || contact.newsletter_status === "pending" ? "yes" : "no")); // nothing to ask
             continue;
           }
-          await sendButtons(contact, fill(step.text, v), [
+          await sendStep(contact, step, fill(step.text, v), [
             { type: "postback", title: step.yes_label, payload: pb(run.id, "NL_YES") },
             { type: "postback", title: step.no_label, payload: pb(run.id, "NL_NO") },
-          ]);
+          ], first);
           await wait(run, "newsletter");
           return;
         }
@@ -187,10 +191,9 @@ export async function executeRun(runId: string): Promise<void> {
           const taps = waitsForTap(automation.steps, run.step_index);
           // A button that goes on is left out when nothing comes after it.
           const buttons = stepButtons(run, automation, "NEXT").filter((b) => taps || b.type === "web_url");
-          if (buttons.length) await sendButtons(contact, text, buttons);
-          else await sendText(contact, text);
-          if (taps) {
-            await wait(run, "next");
+          await sendStep(contact, step, text, buttons, first);
+          if (taps || mustReply) {
+            await wait(run, taps ? "next" : "open");
             return;
           }
           await claimAdvance(run, next);
