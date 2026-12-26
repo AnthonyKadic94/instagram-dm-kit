@@ -160,7 +160,7 @@ export function FunnelRibbon({ stages, picked, onPick }: { stages: Stage[]; /** 
         <Paper colors={colors} go={seen} focus={focus} />
         {stages.map((s, i) => (
           <span key={s.key} className="paper-late absolute left-1/2 -translate-x-1/2 -translate-y-1/2 text-on-accent/75" style={{ top: middle(i), animationDelay: `${at(i) + 120}ms` }}>
-            <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={ICONS[s.key] || ICONS.link} /></svg>
+            <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={ICONS[s.key.startsWith("next") ? "opened" : s.key] || ICONS.link} /></svg>
           </span>
         ))}
       </div>

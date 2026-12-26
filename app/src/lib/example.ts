@@ -1,6 +1,6 @@
 import { lastDays } from "./days";
 import type { FunnelSet } from "./funnel";
-import type { Funnel } from "./funnel-shape";
+import { lastOf, type Funnel } from "./funnel-shape";
 import type { IgMedia } from "./instagram";
 
 /** What can be changed with Edit. reels empty = the three most viewed; rates null = the ones below. Rates are in %. */
@@ -70,7 +70,7 @@ export function exampleData(media: IgMedia[], views: Record<string, number> | nu
   const together = LABELS.map((_, i) => days.map((_, d) => perDay.reduce((sum, reel) => sum + reel[i][d], 0)));
   const funnel = (key: string, row: number[], daily: number[][]): Funnel => ({
     key,
-    stages: LABELS.map(([k, label], i) => ({ key: k, label, value: row[i] })),
+    stages: LABELS.map(([k, label], i) => ({ key: k, label, value: row[i], last: lastOf(daily[i]) })),
     daily: daily.map((perDay, i) => ({ key: LABELS[i][0], label: LABELS[i][1], perDay })),
   });
   const all = LABELS.map((_, i) => values.reduce((sum, row) => sum + row[i], 0));

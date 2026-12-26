@@ -15,6 +15,8 @@ import { updateStatus } from "@/lib/update";
 import { TwoStep } from "@/components/two-step";
 import { twoStepOn } from "@/lib/two-step";
 import { ThemeSwitch } from "@/components/theme-switch";
+import { MeasureSettings } from "@/components/measure-choice";
+import { chosenMeasures } from "@/lib/overview-choice";
 import { MenuChoice } from "@/components/menu-choice";
 import { DrawnCheck } from "@/components/saved";
 import { SubmitButton } from "@/components/submit-button";
@@ -24,7 +26,7 @@ export const dynamic = "force-dynamic";
 export default async function Settings(props: PageProps<"/settings">) {
   const sp = await props.searchParams;
   // Everything loads at the same time; the Instagram account comes from a short cache.
-  const [{ email }, { data: s }, igResult, { count: queue }, theme, hide, menu, wait, update, twoStep] = await Promise.all([
+  const [{ email }, { data: s }, igResult, { count: queue }, theme, hide, menu, wait, update, twoStep, measures] = await Promise.all([
     requireOwner(),
     db().from("settings").select("*").eq("id", 1).single(),
     getMe().then(
@@ -38,6 +40,7 @@ export default async function Settings(props: PageProps<"/settings">) {
     waitHours(db()),
     updateStatus().catch(() => null),
     twoStepOn(),
+    chosenMeasures(),
   ]);
   const { me, error: igError } = igResult;
   const app = (process.env.APP_URL || "https://YOUR-APP.vercel.app").replace(/\/$/, "");
@@ -58,10 +61,16 @@ export default async function Settings(props: PageProps<"/settings">) {
 
       <section className="card p-5"><HideSwitch on={hide} /></section>
 
-      <section className="card space-y-4 p-5">
+      <section data-tour="appearance" className="card space-y-4 p-5">
         <h2 className="card-title">Appearance</h2>
         <ThemeSwitch theme={theme} colors={THEME_COLOR} />
         <MenuChoice place={menu} />
+      </section>
+
+      <section id="overview" className="card scroll-mt-6 space-y-2 p-5">
+        <h2 className="card-title">Overview graph</h2>
+        <p className="text-[13px] text-muted">What you see under Activity on the Overview.</p>
+        <MeasureSettings saved={measures} />
       </section>
 
       <section className="card space-y-4 p-5">

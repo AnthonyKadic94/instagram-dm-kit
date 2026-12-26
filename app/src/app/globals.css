@@ -31,6 +31,8 @@
   --dock-on-ink: #141517;
   --off: #d9dadd;                    /* switch off, disabled */
   --live: #4e9a2a;
+  /* Lines next to the total in one chart, in this order: checked for colour-blind people in both themes. No orange, yellow or green: the total has those. */
+  --line-1: #257de0; --line-2: #ee7fac; --line-3: #6a4ce2; --line-4: #1fa7b8; --line-5: #b5307f; --line-rest: #a9abaf;
   --scrim: rgba(20, 21, 23, 0.35);
   --shimmer: rgba(20, 21, 23, 0.05);
   --shimmer-hi: rgba(20, 21, 23, 0.09);
@@ -62,6 +64,7 @@
   --dock-on-ink: #ffffff;
   --off: #4a4b48;
   --live: #86d65a;
+  --line-1: #338ced; --line-2: #e46a9b; --line-3: #7d68ee; --line-4: #1fa7b8; --line-5: #c23b8c; --line-rest: #7c7e79;
   --scrim: rgba(0, 0, 0, 0.6);
   --shimmer: rgba(255, 255, 255, 0.05);
   --shimmer-hi: rgba(255, 255, 255, 0.1);
@@ -232,13 +235,35 @@ button { cursor: pointer; }
 .drawer[data-shown] .drawer-panel { translate: 0 0; transition: translate 0.36s var(--ease); }
 html:has(.drawer[open]) { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .drawer-scrim, .drawer-panel { transition: none !important; } }
+/* The tour (components/tour.tsx). It has its own name in page changes, so the hand or cursor stays on top while a page slides in. */
+.tour { position: fixed; inset: 0; z-index: 200; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: none; color: var(--ink); overflow: hidden; touch-action: none; view-transition-name: tour; scroll-padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+.tour::backdrop { display: none; }
+.tour[data-moving] { cursor: none; }
+.tour-light { position: absolute; opacity: 0; box-shadow: 0 0 0 2.5px var(--green), 0 0 0 200vmax rgba(10, 11, 10, 0.6); transition: opacity 0.25s ease; }
+.tour-light[data-on] { opacity: 1; transition: opacity 0.4s ease; }
+[data-theme="dark"] .tour-light { box-shadow: 0 0 0 2.5px var(--green), 0 0 0 200vmax rgba(0, 0, 0, 0.72); }
+.tour-card { position: absolute; width: min(340px, calc(100vw - 32px)); padding: 18px 20px; border-radius: 28px; background: var(--solid); box-shadow: 0 24px 80px rgba(20, 21, 23, 0.3); opacity: 0; translate: 0 10px; transition: opacity 0.22s ease, translate 0.22s ease; }
+.tour-card[data-on] { opacity: 1; translate: 0 0; transition: opacity 0.35s ease 0.1s, translate 0.45s var(--ease) 0.1s; }
+.tour-arrow { position: absolute; width: 16px; height: 16px; margin-left: -8px; border-radius: 3px; background: var(--solid); rotate: 45deg; }
+.tour-arrow[data-side="up"] { top: -6px; }
+.tour-arrow[data-side="down"] { bottom: -6px; }
+.tour-pointer { position: absolute; left: 0; top: 0; pointer-events: none; filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.35)); transition: translate 0.6s cubic-bezier(0.45, 0, 0.2, 1), opacity 0.25s ease; }
+.tour-pointer[data-rest] { opacity: 0; }
+@keyframes tour-press { 45% { scale: 0.82; } }
+.tour-press { display: block; transform-origin: 0 0; animation: tour-press 0.35s ease-out; }
+@keyframes tour-ring { from { scale: 0.35; opacity: 1; } to { scale: 1.5; opacity: 0; } }
+.tour-ring { position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; border-radius: 999px; border: 3px solid var(--green); background: color-mix(in srgb, var(--green) 30%, transparent); animation: tour-ring 0.55s ease-out forwards; }
+::view-transition-group(tour) { animation: none; z-index: 200; }
+::view-transition-old(tour) { display: none; }
+::view-transition-new(tour) { animation: none; }
+@media (prefers-reduced-motion: reduce) { .tour-light, .tour-card, .tour-pointer { transition: none !important; } .tour-ring { display: none; } .tour-press { animation: none; } }
 /* Changing the theme (src/lib/ink.ts): the new colours spread over the whole screen, menu included. */
 :root[data-ink] * { view-transition-name: none !important; transition: none !important; } /* the switch keeps sliding: that is its ::after */
 :root[data-ink] * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; } /* the blur would be calculated again for every frame */
 :root[data-ink]::view-transition-old(root), :root[data-ink]::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 :root[data-ink=""]::view-transition-new(root) { will-change: clip-path; clip-path: circle(0); } /* nothing of the new colours shows before the drop starts */
 /* "Hide sensitive data" (components/private.tsx): a solid bar, not a blur, because a blur can be undone in a video */
-.private-eye { display: none; }
+.private-eye, html:not([data-hide]) .private-all { display: none; }
 [data-hide] .private-eye { display: inline-grid; place-items: center; width: 28px; height: 28px; margin-block: -6px; flex-shrink: 0; vertical-align: middle; border-radius: 999px; background: var(--fill); color: var(--muted); cursor: pointer; }
 [data-hide] .private:not([data-shown] .private) { color: transparent !important; -webkit-text-fill-color: transparent !important; background: var(--off) !important; box-shadow: none !important; border-radius: 8px; box-decoration-break: clone; -webkit-box-decoration-break: clone; user-select: none; -webkit-user-select: none; }
 [data-hide] .private:not([data-shown] .private) * { visibility: hidden !important; }

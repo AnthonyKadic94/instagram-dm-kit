@@ -1,5 +1,6 @@
 "use client";
 
+import { GEAR } from "./gear";
 import Link, { useLinkStatus } from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -7,6 +8,7 @@ import { HeaderStatus, HealthDot } from "./health";
 import { APP } from "@/lib/name";
 import { LiquidPill, LiquidStart } from "./liquid";
 import { Logo } from "./logo";
+import { startTour } from "./tour";
 
 export const spring = { type: "spring", stiffness: 420, damping: 36, mass: 0.9 } as const;
 
@@ -94,7 +96,6 @@ function useLoadAhead() {
   }, [router]);
 }
 
-const GEAR = "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z";
 /** Settings only shows in the menu on the left; everywhere else there is the gear at the top right. */
 const DOCK = [...TABS, { href: "/settings", label: "Settings", d: GEAR }];
 
@@ -187,16 +188,13 @@ export function Dock() {
     <div aria-hidden style={{ viewTransitionName: "dock-fade" }} className="dock-fade"><i /><i /><i /><b /></div>
     <nav style={{ viewTransitionName: "dock" }} className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-[calc(env(safe-area-inset-bottom)+12px)] md:pb-5 side:max-md:hidden side:md:inset-y-0 side:md:right-auto side:md:p-0">
       <div className="pointer-events-auto relative flex items-center gap-0.5 rounded-full bg-dock p-1.5 shadow-[0_12px_40px_rgba(0,0,0,0.25)] side:md:w-[var(--side)] side:md:flex-col side:md:items-stretch side:md:gap-1 side:md:overflow-y-auto side:md:overflow-x-hidden side:md:rounded-none side:md:px-3.5 side:md:pb-5 side:md:pt-[calc(env(safe-area-inset-top)+20px)] side:md:shadow-[inset_-1px_0_0_rgba(255,255,255,0.07)]">
-        <HomeLink className="mb-5 hidden shrink-0 items-center gap-2.5 active:opacity-70 side:md:flex side:md:max-lg:justify-center">
-          <span className="relative shrink-0">
-            <Logo height={40} />
-            <HealthDot className="absolute -right-1 top-0 lg:hidden" />
-          </span>
-          <span className="flex min-w-0 flex-col gap-1.5 max-lg:sr-only">
+        <div className="mb-5 hidden shrink-0 items-center gap-2.5 side:md:flex side:md:max-lg:justify-center">
+          <LogoButton><HealthDot className="absolute -right-1 top-0 lg:hidden" /></LogoButton>
+          <HomeLink className="flex min-w-0 flex-col gap-1.5 active:opacity-70 max-lg:hidden">
             <span className="text-[15px] font-semibold leading-none text-dock-ink">{APP}</span>
             <HeaderStatus />
-          </span>
-        </HomeLink>
+          </HomeLink>
+        </div>
         <DockPill at={DOCK.findIndex((t) => t.href === active)} />
         {DOCK.map((t) => {
           const on = active === t.href;
@@ -329,6 +327,19 @@ export function MenuButton() {
         </nav>
       </dialog>
     </div>
+  );
+}
+
+/**
+ * The logo at the top left starts the tour (tour.tsx), which begins on the Overview. It is a link, so unsaved changes
+ * are asked about first (unsaved-guard.tsx).
+ */
+export function LogoButton({ children }: { children?: React.ReactNode }) {
+  return (
+    <Link href="/" data-tour-start transitionTypes={swipe(usePathname(), "/")} aria-label="Show me around the app" title="Show me around" onNavigate={startTour} className="relative shrink-0 transition active:scale-90">
+      <Logo height={40} />
+      {children}
+    </Link>
   );
 }
 

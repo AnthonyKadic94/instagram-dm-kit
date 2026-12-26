@@ -2,6 +2,8 @@
 
 import { MAY_EMAIL } from "@/lib/contacts";
 import { cleanWait, savedWait, saveWait, waitHours } from "@/lib/wait";
+import type { Measure } from "@/lib/activity-shape";
+import { saveMeasures } from "@/lib/overview-choice";
 import type { ExampleSettings } from "@/lib/example";
 import { saveExample } from "@/lib/example-load";
 import type { HealthFix } from "@/lib/health";
@@ -30,6 +32,14 @@ export async function setHide(on: boolean) {
 export async function setMenu(place: MenuPlace) {
   await requireOwner();
   (await cookies()).set(MENU_COOKIE, place === "side" ? "side" : "bottom", { path: "/", maxAge: 60 * 60 * 24 * 365, sameSite: "lax", secure: process.env.NODE_ENV === "production" });
+}
+
+/** The gear on the Overview, and Settings > Overview. */
+export async function setMeasures(list: Measure[]): Promise<string | null> {
+  await requireOwner();
+  const problem = await saveMeasures(list);
+  if (!problem) { revalidatePath("/"); revalidatePath("/settings"); }
+  return problem;
 }
 
 export async function logout() {

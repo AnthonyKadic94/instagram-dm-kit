@@ -164,6 +164,9 @@ export function buttonAction(s: Step): "none" | "next" | "link" {
   return "none";
 }
 
+/** Which "next" button of the automation this is: 1 for the first message with one, and so on. 0 = the opening DM's. Goes with next_tapped events. */
+export const nextNumber = (steps: Step[], index: number) => (steps[index]?.type === "opening_dm" ? 0 : steps.slice(0, index + 1).filter((s) => s.type === "message" && buttonAction(s) === "next").length);
+
 /** Where a link button goes: its own link, or the automation's link. */
 export function buttonLink(s: Step, a: { resource_url?: string | null }): string | null {
   const own = s.type === "opening_dm" || s.type === "message" ? s.link_url : null;

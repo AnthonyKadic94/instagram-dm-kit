@@ -1,6 +1,6 @@
 import { requireOwner } from "@/lib/auth";
 import { LinkButton } from "@/components/nav";
-import { Eye, Private, RevealArea } from "@/components/private";
+import { RevealButton, RevealPage } from "@/components/private";
 import { Avatar } from "@/components/avatar";
 import { SaveForm } from "@/components/saved";
 import { notFound } from "next/navigation";
@@ -22,19 +22,22 @@ export default async function ContactPage(props: PageProps<"/contacts/[id]">) {
   if (!c) notFound();
 
   return (
-    <div className="space-y-4">
+    <RevealPage className="space-y-4">
+      <div className="flex items-center justify-between gap-3">
       <LinkButton href="/contacts" className="card inline-flex h-10 items-center gap-1 !rounded-full pl-2.5 pr-4 text-[15px] font-medium transition active:scale-95">
         <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M15 18l-6-6 6-6" /></svg>
         Contacts
       </LinkButton>
+      <RevealButton />
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <RevealArea className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 items-center gap-3">
           <Avatar name={c.username || c.name || "?"} src={c.custom?.pic} size={52} />
           <div className="min-w-0">
-            <h1 className="page-title break-words"><span className="private">{c.username ? `@${c.username}` : c.name || "Contact"}</span> <Eye /></h1>
+            <h1 className="page-title break-words"><span className="private">{c.username ? `@${c.username}` : c.name || "Contact"}</span></h1>
             {c.username && <a href={`https://instagram.com/${c.username}`} target="_blank" className="link text-[13px]">Open on Instagram ↗</a>}
           </div>
-        </RevealArea>
+        </div>
         <div className="flex flex-wrap gap-2">
           <LinkButton href={`/inbox?c=${c.id}`} className="btn bg-tint/60">💬 Conversation</LinkButton>
           <DeleteContactButton id={c.id} name={c.username ? `@${c.username}` : c.name || "this contact"} />
@@ -44,7 +47,7 @@ export default async function ContactPage(props: PageProps<"/contacts/[id]">) {
       <div className="grid gap-4 lg:grid-cols-2">
         <SaveForm action={updateContact.bind(null, c.id)} className="card p-5 space-y-3">
           <h2 className="card-title">Details</h2>
-          <RevealArea><label className="label">Email <Eye /></label><input name="email" defaultValue={c.email || ""} className="input private" /></RevealArea>
+          <div><label className="label">Email</label><input name="email" defaultValue={c.email || ""} className="input private" /></div>
           <div><label className="label">Tags (comma separated)</label><input name="tags" defaultValue={(c.tags || []).join(", ")} className="input" /></div>
           <div>
             <label htmlFor="may-email" className="label">May you email them?</label>
@@ -90,7 +93,7 @@ export default async function ContactPage(props: PageProps<"/contacts/[id]">) {
           </ul>
         </div>
       </div>
-    </div>
+    </RevealPage>
   );
 }
 
@@ -98,7 +101,7 @@ function Row({ k, v, hide }: { k: string; hide?: boolean; v: string | null | und
   return (
     <div className="flex justify-between gap-4 border-t border-line py-2 text-[14px] first:border-t-0">
       <span className="shrink-0 text-muted">{k}</span>
-      <span className="text-right break-all">{v ? hide ? <Private>{v}</Private> : v : "–"}</span>
+      <span className="text-right break-all">{v ? hide ? <span className="private">{v}</span> : v : "–"}</span>
     </div>
   );
 }

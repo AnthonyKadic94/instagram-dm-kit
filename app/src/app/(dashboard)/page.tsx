@@ -1,7 +1,7 @@
 import { requireOwner } from "@/lib/auth";
 import { Suspense } from "react";
 import { HealthAlert, HealthSummary } from "@/components/health";
-import { LinkButton, PillLinks } from "@/components/nav";
+import { LinkButton } from "@/components/nav";
 import { UpdateNotice } from "@/components/update";
 import { updateStatus } from "@/lib/update";
 import { ReelWarning } from "./reel-warning";
@@ -12,18 +12,17 @@ import { FunnelCard } from "@/components/funnel";
 import { loadFunnels } from "@/lib/funnel";
 import { Fold } from "@/components/fold";
 import { OverviewActivity } from "@/components/overview-activity";
+import { chosenMeasures } from "@/lib/overview-choice";
+import { loadActivity } from "@/lib/activity";
 import { TIME_ZONE } from "@/lib/timezone";
 import type { Automation } from "@/lib/types";
-import { daily, pct, perAutomation } from "@/lib/stats";
+import { perAutomation } from "@/lib/stats";
 
 export const dynamic = "force-dynamic";
 
-export default async function Overview(props: PageProps<"/">) {
+export default async function Overview() {
   await requireOwner();
-  const sp = await props.searchParams;
-  const days = [7, 30, 90].includes(Number(sp.days)) ? Number(sp.days) : 30;
-  const [d, byAuto, { data: allAutomations }, archived, { count: withEmail }, { count: contacts }, { data: errors }] = await Promise.all([
-    daily(days),
+  const [byAuto, { data: allAutomations }, archived, { count: withEmail }, { count: contacts }, { data: errors }] = await Promise.all([
     perAutomation(),
     db().from("automations").select("*").order("created_at"),
     archivedIds(),
@@ -36,11 +35,6 @@ export default async function Overview(props: PageProps<"/">) {
 
   const list = [...automations].sort((a, b) => Number(b.active) - Number(a.active)); // live ones first
 
-  // Added up from the days, so the numbers always match the chart next to them.
-  const perDay = (type: string) => d.map((x) => x.counts[type] || 0);
-  const sum = (n: number[]) => n.reduce((a, b) => a + b, 0);
-  const [matches, emails] = [perDay("keyword_matched"), perDay("email_collected")];
-
   return (
     <div className="mx-auto max-w-[880px] space-y-4">
       <div className="mb-5 space-y-3">
@@ -52,23 +46,14 @@ export default async function Overview(props: PageProps<"/">) {
       <HealthAlert />
       <Suspense fallback={null}><ReelWarning /></Suspense>
 
-      <section className="card p-5">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="card-title">Activity</h2>
-          <PillLinks current={String(days)} options={[7, 30, 90].map((n) => ({ key: String(n), href: `/?days=${n}`, label: `${n} days` }))} small />
-        </div>
-        <OverviewActivity
-          days={d.map((x) => x.day)}
-          measures={[
-            { key: "comments", label: "Comments", perDay: perDay("comment_received") },
-            { key: "matches", label: "Matches", perDay: matches },
-            { key: "emails", label: "Emails", sub: sum(matches) ? `${pct(sum(emails), sum(matches))} of the matches` : undefined, perDay: emails },
-          ]}
-        />
+      <section data-tour="activity" className="card p-5">
+        <Suspense fallback={<Waiting className="min-h-[340px]" />}>
+          <Activity list={(allAutomations || []) as Automation[]} archived={archived} />
+        </Suspense>
       </section>
 
       <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
-        <Suspense fallback={<div className="card grid min-h-[420px] place-items-center p-5"><span className="spinner" aria-label="Loading" /></div>}>
+        <Suspense fallback={<Waiting className="card min-h-[420px] p-5" />}>
           <Funnels list={list as Automation[]} />
         </Suspense>
 
@@ -125,6 +110,13 @@ export default async function Overview(props: PageProps<"/">) {
       )}
     </div>
   );
+}
+
+const Waiting = ({ className }: { className: string }) => <div className={`grid place-items-center ${className}`}><span className="spinner" aria-label="Loading" /></div>;
+
+async function Activity({ list, archived }: { list: Automation[]; archived: Set<string> }) {
+  const [data, measures] = await Promise.all([loadActivity(list, archived), chosenMeasures()]);
+  return <OverviewActivity {...data} saved={measures} />;
 }
 
 const SHOWN = 5;

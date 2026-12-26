@@ -6,7 +6,7 @@ import { publicProfile, type PublicProfile } from "@/lib/instagram";
 import { sharedItems } from "@/lib/shared";
 import { Chat, FreshInbox, type ChatMessage } from "./chat";
 import { LinkButton } from "@/components/nav";
-import { Eye, RevealArea } from "@/components/private";
+import { RevealButton, RevealPage } from "@/components/private";
 import { Avatar } from "@/components/avatar";
 import { EmptyState } from "@/components/empty-state";
 import { SwipeRow } from "@/components/swipe-row";
@@ -45,25 +45,25 @@ export default async function Inbox(props: PageProps<"/inbox">) {
   const who = (c: { username: string | null; name: string | null }) => (c.username ? `@${c.username}` : c.name || "Unknown");
 
   return (
-    <div className="space-y-4">
+    <RevealPage className="space-y-4">
       <FreshInbox at={now()} />
-      <h1 className={`page-title mb-2 ${chosen ? "hidden md:block" : ""}`}>Inbox</h1>
+      <div className={`mb-2 items-center justify-between gap-3 ${chosen ? "hidden md:flex" : "flex"}`}>
+        <h1 className="page-title">Inbox</h1>
+        <RevealButton />
+      </div>
       {/* phone: list OR conversation (?c=…); desktop: both side by side */}
       <div className="grid h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-13.5rem)] min-h-[420px] grid-cols-1 gap-4 side:-mb-16 side:md:-mb-20 side:h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-9rem)] md:h-[calc(100dvh-15rem)] side:md:h-[calc(100dvh-7.25rem)] md:grid-cols-[320px_1fr]">
         <div className={`card overflow-y-auto ${chosen ? "hidden md:block" : ""}`}>
           <ul>
             {(recent || []).map((c) => (
               <SwipeRow key={c.id} id={c.id} name={who(c)}>
-                <RevealArea>
                 <LinkButton href={`/inbox?c=${c.id}`} scroll={false} className={`flex items-center gap-3 px-4 py-3 transition active:bg-fill ${c.id === selected ? "bg-ink/[0.06]" : "hover:bg-tint/40"}`}>
                   <Avatar name={c.username || c.name || "?"} src={c.custom?.pic} size={38} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium"><span className="private">{who(c)}</span></span>
                     <span className="block truncate text-[13px] text-muted">{c.email ? <span className="private">{c.email}</span> : "no email yet"}</span>
                   </span>
-                  <Eye />
                 </LinkButton>
-                </RevealArea>
               </SwipeRow>
             ))}
           </ul>
@@ -74,7 +74,7 @@ export default async function Inbox(props: PageProps<"/inbox">) {
           )}
         </div>
 
-        <RevealArea key={selected} className={`card min-h-0 flex-col overflow-hidden ${chosen ? "flex" : "hidden md:flex"}`}>
+        <div key={selected} className={`card min-h-0 flex-col overflow-hidden ${chosen ? "flex" : "hidden md:flex"}`}>
           {contact && (
             <div className="flex items-center gap-3 border-b border-line px-4 py-3">
               <LinkButton href="/inbox" scroll={false} aria-label="Back to conversations" className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-fill transition active:scale-90 md:hidden">
@@ -85,17 +85,18 @@ export default async function Inbox(props: PageProps<"/inbox">) {
                 <div className="truncate font-semibold"><span className="private">{who(contact)}</span></div>
                 <div className="flex items-center gap-1.5 text-[12px] text-muted">
                   <i className={`h-1.5 w-1.5 shrink-0 rounded-full ${windowOpen ? "bg-green" : "bg-muted/40"}`} />
-                  {windowOpen ? "You can reply (within 24 hours)" : "24h window closed: Instagram only allows replies within 24 hours of their last message"}
+                  <span>{windowOpen ? "You can reply" : "24h window closed"}<span className="max-md:hidden">{windowOpen ? " (within 24 hours)" : ": Instagram only allows replies within 24 hours of their last message"}</span></span>
                 </div>
               </div>
-              <Eye />
+              {/* On a phone an open conversation has no title above it. */}
+              <RevealButton small className="md:hidden" />
               <LinkButton href={`/contacts/${contact.id}`} className="btn btn-sm shrink-0">Details</LinkButton>
             </div>
           )}
           {contact && <Chat key={contact.id} contactId={contact.id} messages={(msgs || []) as ChatMessage[]} windowOpen={windowOpen} username={contact.username} name={contact.name} profiles={profiles} />}
-        </RevealArea>
+        </div>
       </div>
-    </div>
+    </RevealPage>
   );
 }
 

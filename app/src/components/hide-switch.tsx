@@ -12,7 +12,7 @@ export function HideSwitch({ on }: { on: boolean }) {
     <label className="flex cursor-pointer items-center justify-between gap-4 text-[15px]">
       <span>
         <h2 className="card-title">Hide sensitive data</h2>
-        <span className="mt-1 block text-[13px] text-muted">For filming your screen. Covers names, photos, emails, messages and private links in the whole app. Tap an eye to show one thing.</span>
+        <span className="mt-1 block text-[13px] text-muted">For filming your screen. Covers names, photos, emails, messages and private links in the whole app. Inbox and Contacts then get a button to show it.</span>
       </span>
       <input
         type="checkbox"

@@ -1,5 +1,5 @@
 import { LinkButton } from "@/components/nav";
-import { Eye, RevealArea } from "@/components/private";
+import { RevealButton, RevealPage } from "@/components/private";
 import { Avatar } from "@/components/avatar";
 import { EmptyState } from "@/components/empty-state";
 import { SwipeRow } from "@/components/swipe-row";
@@ -33,8 +33,11 @@ export default async function Contacts(props: PageProps<"/contacts">) {
   const params = (f: string) => new URLSearchParams({ ...(q ? { q } : {}), ...(f !== "all" ? { f } : {}) });
 
   return (
-    <div className="space-y-4">
-      <h1 className="page-title mb-5">Contacts</h1>
+    <RevealPage className="space-y-4">
+      <div className="mb-5 flex items-center justify-between gap-3">
+        <h1 className="page-title">Contacts</h1>
+        <RevealButton />
+      </div>
 
       <section className="card flex flex-wrap items-center justify-between gap-4 p-5">
         <div className="min-w-0 flex-1 basis-72">
@@ -88,7 +91,6 @@ export default async function Contacts(props: PageProps<"/contacts">) {
             const name = c.username ? `@${c.username}` : c.name || "Unknown";
             return (
               <SwipeRow key={c.id} id={c.id} name={name}>
-                <RevealArea>
                   <LinkButton href={`/contacts/${c.id}`} className="flex items-center gap-3 px-5 py-3.5 transition active:bg-fill">
                     <Avatar name={c.username || c.name || "?"} src={c.custom?.pic} />
                     <span className="min-w-0 flex-1">
@@ -98,10 +100,8 @@ export default async function Contacts(props: PageProps<"/contacts">) {
                         {[c.is_follower === true ? "Follows you" : c.is_follower === false ? "Doesn’t follow you" : null, day(c.last_interaction_at)].filter(Boolean).join(" · ")}
                       </span>
                     </span>
-                    <Eye />
                     {c.newsletter_status !== "none" && <span className={`badge shrink-0 ${badge(c.newsletter_status)}`}>{c.newsletter_status === "subscribed" ? "May email" : MAY_EMAIL[c.newsletter_status]}</span>}
                   </LinkButton>
-                </RevealArea>
               </SwipeRow>
             );
           })}
@@ -115,12 +115,11 @@ export default async function Contacts(props: PageProps<"/contacts">) {
               </thead>
               <tbody>
                 {list.map((c) => (
-                  <RevealArea as="tr" key={c.id} className="border-t border-line transition hover:bg-tint/40">
+                  <tr key={c.id} className="border-t border-line transition hover:bg-tint/40">
                     <td className="py-2.5 pl-5 pr-3">
                       <LinkButton href={`/contacts/${c.id}`} className="flex items-center gap-3 font-medium">
                         <Avatar name={c.username || c.name || "?"} src={c.custom?.pic} />
                         <span className="private">{c.username ? `@${c.username}` : "Unknown"}</span>
-                        <Eye />
                       </LinkButton>
                     </td>
                     <td className="px-3">{c.name ? <span className="private">{c.name}</span> : <None />}</td>
@@ -131,7 +130,7 @@ export default async function Contacts(props: PageProps<"/contacts">) {
                     <td className="max-w-[200px] truncate px-3">{autoName.get(c.source_automation_id) ?? <None />}</td>
                     <td className="num px-3">{day(c.created_at)}</td>
                     <td className="num pl-3 pr-5">{day(c.last_interaction_at)}</td>
-                  </RevealArea>
+                  </tr>
                 ))}
               </tbody>
             </table>
@@ -145,7 +144,7 @@ export default async function Contacts(props: PageProps<"/contacts">) {
           </div>
         )}
       </div>
-    </div>
+    </RevealPage>
   );
 }
 

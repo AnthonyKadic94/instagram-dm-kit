@@ -1,15 +1,22 @@
 import { dayOf } from "./days";
 import { addDays } from "./view-days";
-import { buttonAction, mediaIds, opensWithLink, type Automation } from "./types";
+import { buttonAction, mediaIds, nextNumber, opensWithLink, type Automation } from "./types";
 
-export type FunnelEvent = { type: string; media_id: string | null; run_id: string | null; contact_id: string | null; created_at?: string };
-export type Stage = { key: string; label: string; /** null = Instagram doesn't tell */ value: number | null };
+export type FunnelEvent = { type: string; media_id: string | null; run_id: string | null; contact_id: string | null; created_at?: string; /** next_tapped: which button (nextNumber). */ tap?: number | null };
+export type Stage = { key: string; label: string; /** null = Instagram doesn't tell */ value: number | null; /** The same for each of PERIODS; null = not known for all of those days. */ last?: (number | null)[] };
+/** What the time filter can choose, in days back from today. "" is everything since the start. */
+export const PERIODS = [{ key: "week", label: "Last 7 days", days: 7 }, { key: "month", label: "Last 30 days", days: 30 }, { key: "quarter", label: "Last 3 months", days: 91 }, { key: "year", label: "Last 12 months", days: 364 }] as const;
+export type Period = (typeof PERIODS)[number]["key"];
+/** The funnel of one period; "" = since the start. */
+export const during = (stages: Stage[], period: Period | ""): Stage[] => (period ? stages.map((s) => ({ ...s, value: s.last?.[PERIODS.findIndex((p) => p.key === period)] ?? null })) : stages);
+/** Adds up the last days for each period; one unknown day makes the period unknown. */
+export const lastOf = (perDay: (number | null)[]) => PERIODS.map(({ days }) => (perDay.length < days ? null : perDay.slice(-days).reduce<number | null>((sum, n) => (sum === null || n === null ? null : sum + n), 0)));
 /** key "" = everything together, otherwise one post. */
 export type Funnel = { key: string; stages: Stage[]; /** The same stages, counted per day (see `days` of the set). */ daily: Daily[] };
 /** null = not known for that day (views, see view-days.ts) */
 export type Daily = { key: string; label: string; perDay: (number | null)[] };
 
-type Def = { key: string; label: string; types: string[] };
+type Def = { key: string; label: string; types: string[]; /** Only this "next" button (nextNumber). */ tap?: number; /** "opened" only counts once they passed the follow check: before that it was the button of the check. */ followed?: boolean };
 
 /** The steps people go through in this automation, from top to bottom. */
 export function funnelStages(a: Pick<Automation, "trigger_type" | "steps" | "match_mode">): Def[] {
@@ -20,13 +27,20 @@ export function funnelStages(a: Pick<Automation, "trigger_type" | "steps" | "mat
       : a.trigger_type === "ref_link" ? { key: "start", label: "Opened your link", types: ["keyword_matched"] }
       : { key: "start", label: any ? "Sent you a DM" : "Sent you the word", types: ["keyword_matched"] },
   ];
-  if (a.trigger_type === "comment") {
+  const checksFirst = a.steps[0]?.type === "follow_gate";
+  if (a.trigger_type === "comment" && !checksFirst) {
     const first = a.steps[0];
     const action = first ? buttonAction(first) : "none";
     if (opensWithLink(a)) out.push({ key: "link", label: "Clicked the link in the DM", types: ["link_clicked"] });
     else out.push({ key: "opened", label: action === "none" ? "Replied to the DM" : "Tapped the DM button", types: ["opened"] });
   }
   for (const [i, s] of a.steps.entries()) {
+    const next = buttonAction(s) === "next" && i < a.steps.length - 1;
+    if (next && s.type === "opening_dm" && checksFirst && a.trigger_type === "comment") out.push({ key: "opened", label: "Tapped the DM button", types: ["opened", "next_tapped"], tap: 0, followed: true });
+    if (next && s.type === "message") {
+      const tap = nextNumber(a.steps, i);
+      out.push({ key: `next${tap}`, label: `Tapped “${s.link_label || "Next"}”`, types: ["next_tapped"], tap });
+    }
     if (s.type === "follow_gate") out.push({ key: "follow", label: "Follows you", types: ["follow_confirmed"] });
     if (s.type === "ask_email") out.push({ key: "email", label: "Left their email", types: ["email_collected"] });
     if (s.type === "newsletter_optin") out.push({ key: "newsletter", label: "Said yes to your emails", types: ["newsletter_optin"] });
@@ -39,7 +53,7 @@ export function funnelStages(a: Pick<Automation, "trigger_type" | "steps" | "mat
  * One funnel for all posts together and one per post. After the first message everything is counted once per
  * conversation, so somebody who taps the same button three times counts once.
  */
-export function buildFunnels(a: Pick<Automation, "trigger_type" | "steps" | "match_mode" | "media_id">, events: FunnelEvent[], views: Record<string, number> | null, allPosts: string[], days: string[] = [], viewDays: Record<string, (number | null)[]> = {}): Funnel[] {
+export function buildFunnels(a: Pick<Automation, "trigger_type" | "steps" | "match_mode" | "media_id">, events: FunnelEvent[], views: Record<string, number> | null, allPosts: string[], days: string[] = [], viewDays: Record<string, (number | null)[]> = {}, posted: Record<string, string> = {}): Funnel[] {
   const place = new Map(days.map((d, i) => [d, i]));
   const from = days.length ? Date.parse(days[0]) - 86_400_000 : Infinity; // a day early: time zones
   const stages = funnelStages(a);
@@ -51,13 +65,28 @@ export function buildFunnels(a: Pick<Automation, "trigger_type" | "steps" | "mat
   const make = (key: string, viewed: string[]): Funnel => {
     const mine = key ? events.filter((e) => e.media_id === key) : events;
     const known = viewed.flatMap((id) => (views && typeof views[id] === "number" ? [views[id]] : []));
-    const counted = stages.map((d) => {
+    // Views of a period: a post that came online in it brings all its views, an older one the days that were written down.
+    const lately = PERIODS.map(({ days: n }, i) => viewed.filter((id) => typeof views?.[id] === "number").reduce<number | null>((sum, id) => {
+      const more = days.length >= n && posted[id] >= days[days.length - n] ? views![id] : lastOf(viewDays[id] || [])[i];
+      return sum === null || more === null ? null : sum + more;
+    }, known.length ? 0 : null));
+    const counted = stages.map((d, at) => {
+      // Who did something further on also tapped this button, also before the app wrote these taps down.
+      const later = d.tap === undefined ? [] : stages.slice(at + 1).filter((s) => s.tap === undefined).flatMap((s) => s.types);
+      const follows = new Set<string | null>();
+      const counts = (e: FunnelEvent, who: string | null) => {
+        if (d.tap === undefined) return d.types.includes(e.type);
+        if (e.type === "follow_confirmed") follows.add(who);
+        if (e.type === "next_tapped") return (e.tap ?? -1) >= d.tap;
+        if (e.type === "opened") return !!d.followed && follows.has(who);
+        return later.includes(e.type);
+      };
       const perDay = days.map(() => 0);
       const had = new Set<string>();
       let value = 0;
       for (const e of mine) {
-        if (!d.types.includes(e.type)) continue;
         const who = e.run_id || e.contact_id;
+        if (!counts(e, who)) continue;
         if (d.key !== "start" && who) { if (had.has(who)) continue; had.add(who); }
         value++;
         const at = e.created_at ? Date.parse(e.created_at) : 0;
@@ -69,8 +98,8 @@ export function buildFunnels(a: Pick<Automation, "trigger_type" | "steps" | "mat
     return {
       key,
       stages: [
-        ...(comment ? [{ key: "views", label: "Views", value: known.length ? known.reduce((x, y) => x + y, 0) : null }] : []),
-        ...counted.map(({ key, label, value }) => ({ key, label, value })),
+        ...(comment ? [{ key: "views", label: "Views", value: known.length ? known.reduce((x, y) => x + y, 0) : null, last: lately }] : []),
+        ...counted.map(({ key, label, value, perDay }) => ({ key, label, value, last: lastOf(perDay) })),
       ],
       daily: [
         ...(comment ? [{ key: "views", label: "Views", perDay: addDays(viewed.flatMap((id) => (viewDays[id] ? [viewDays[id]] : [])), days.length) }] : []),

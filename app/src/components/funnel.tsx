@@ -3,15 +3,18 @@
 import { useRef, useState } from "react";
 import type { FunnelSet } from "@/lib/funnel";
 import { ActivityCard } from "./activity";
+import { during, PERIODS, type Period } from "@/lib/funnel-shape";
 import { FunnelRibbon, stageColor } from "./funnel-ribbon";
 import { Morph } from "./morph";
 import { LinkButton } from "./nav";
 
-/** Funnel with a pill to choose one reel, and on the Overview also one to choose the automation. */
+/** Funnel with pills to choose one reel and a period, and on the Overview also one to choose the automation. */
 export function FunnelCard({ data, title = "Funnel", choose, dummy }: { data: FunnelSet; title?: string; /** Made-up numbers: says so in the corner. */ dummy?: boolean; /** Overview: pick the automation here. */ choose?: boolean }) {
   const [auto, setAuto] = useState(data.automations[0]?.id);
   const [reel, setReel] = useState("");
   const [part, setPart] = useState<string | null>(null); // the part of the funnel in the chart; null = everything
+  const [period, setPeriod] = useState<Period | "">(""); // "" = all time
+  const [graph, setGraph] = useState<Period>("month"); // the chart below follows the funnel, and can also be set on its own
   const chart = useRef<HTMLDivElement>(null);
   const a = data.automations.find((x) => x.id === auto) || data.automations[0];
   if (!a) return null;
@@ -23,11 +26,16 @@ export function FunnelCard({ data, title = "Funnel", choose, dummy }: { data: Fu
     setPart(part === key ? null : key);
     if (part !== key) chart.current?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   };
-  const at = now.stages.findIndex((s) => s.key === part);
+  const stages = during(now.stages, period);
+  const chosen = PERIODS.find((p) => p.key === period);
+  const at = stages.findIndex((s) => s.key === part);
+  // Views per period exist once the app has counted them on all those days.
+  const later = chosen && !dummy && stages[0].key === "views" && stages[0].value === null && now.stages[0].value !== null;
+  const ready = later && data.viewsSince ? new Date(Date.parse(`${data.viewsSince}T12:00:00Z`) + (chosen.days - 1) * 86_400_000).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" }) : null;
   const card = (
     <section data-shared={choose ? undefined : a.id} className="card space-y-4 p-5">
       <div className="flex items-start justify-between gap-3">
-        <h2 className="card-title">{title} <span className="text-[16px] font-medium text-muted">all time</span></h2>
+        <h2 className="card-title">{title} <span className="text-[16px] font-medium text-muted">{chosen ? chosen.label.toLowerCase() : "all time"}</span></h2>
         {dummy && <DummyBadge />}
       </div>
       <div className="flex flex-wrap gap-2">
@@ -42,6 +50,10 @@ export function FunnelCard({ data, title = "Funnel", choose, dummy }: { data: Fu
             {reels.map((f, i) => <option key={f.key} value={f.key}>{i + 1}. {cut(data.posts[f.key]?.title || "Reel")}</option>)}
           </select>
         )}
+        <select aria-label="Period" className={pill} value={period} onChange={(e) => { const p = e.target.value as Period | ""; setPeriod(p); setGraph(p || "month"); }}>
+          <option value="">All time</option>
+          {PERIODS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
+        </select>
       </div>
       {post && (
         <div key={now.key} className="inset fade-in flex items-center gap-3 p-3">
@@ -52,9 +64,9 @@ export function FunnelCard({ data, title = "Funnel", choose, dummy }: { data: Fu
           </span>
         </div>
       )}
-      <FunnelRibbon key={a.id} stages={now.stages} {...(choose ? {} : { picked: part, onPick: pick })} />
+      <FunnelRibbon key={a.id} stages={stages} {...(choose ? {} : { picked: part, onPick: pick })} />
       {!choose && <p className="text-[13px] text-muted">Tap a part to see it per day.</p>}
-      {a.comment && !dummy && <p className="text-[12px] leading-snug text-muted">{now.stages[0].value === null ? "Instagram gives no views for this. " : "Views count from the day a reel was posted, the rest from the day this automation started. "}Conversion is how many went on to the next step.</p>}
+      {a.comment && !dummy && <p className="text-[12px] leading-snug text-muted">{now.stages[0].value === null ? "Instagram gives no views for this. " : later ? `Instagram only tells the total views, so the app counts them per day itself. ${ready ? `For this period they show from ${ready}. ` : ""}` : chosen ? "What happened in this period. " : "Views count from the day a reel was posted, the rest from the day this automation started. "}Conversion is how many went on to the next step.</p>}
       {choose && <LinkButton href={`/automations/${a.id}/results`} className="btn btn-sm">See results</LinkButton>}
     </section>
   );
@@ -63,7 +75,7 @@ export function FunnelCard({ data, title = "Funnel", choose, dummy }: { data: Fu
     <>
       <Morph name={`card-${a.id}`}>{card}</Morph>
       <div ref={chart} className="scroll-mb-28 scroll-mt-4">
-        <ActivityCard days={data.days} parts={now.daily} reel={now.key} part={at < 0 ? null : part} setPart={setPart} color={at < 0 ? null : stageColor(at, now.stages.length)} dummy={dummy} />
+        <ActivityCard days={data.days} parts={now.daily} reel={now.key} part={at < 0 ? null : part} setPart={setPart} color={at < 0 ? null : stageColor(at, stages.length)} dummy={dummy} period={graph} setPeriod={setGraph} />
       </div>
     </>
   );

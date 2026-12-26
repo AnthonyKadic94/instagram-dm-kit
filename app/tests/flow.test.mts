@@ -444,6 +444,19 @@ assert.deepEqual([topped, directSteps(), [newStep("follow_gate"), newStep("deliv
   out = sends().slice(from);
   assert.deepEqual(out.map((c) => c.body.message.attachment.payload.text), ["Here you go 👇"]);
 }
+{ // every tap on a button that sends the next message is written down once, for the funnel
+  const next = (label: string) => ({ type: "message", text: "More?", button_action: "next", link_label: label }) as Step;
+  tables.automations = [{ ...tables.automations[0], id: "a-next", trigger_type: "comment", media_id: "MN", keywords: ["agent"], steps: [newStep("follow_gate"), newStep("opening_dm"), next("One"), next("Two"), newStep("deliver")] }];
+  tables.contacts = [];
+  follows = false;
+  await processPayload(comment("next1", "agent", "USER1", "MN"));
+  const id = tables.runs.at(-1)!.id;
+  follows = true;
+  for (const action of ["FOLLOWED", "OPEN", "OPEN", "NEXT", "NEXT", "NEXT"]) await processPayload(postbackFor(action));
+  assert.equal(tables.runs.at(-1)!.status, "completed");
+  const mine = tables.events.filter((e) => e.run_id === id);
+  assert.deepEqual(mine.filter((e) => ["opened", "follow_confirmed", "next_tapped"].includes(e.type)).map((e) => [e.type, e.meta.tap]), [["opened", undefined], ["follow_confirmed", undefined], ["next_tapped", 0], ["next_tapped", 1], ["next_tapped", 2]]);
+}
 const check = newStep("follow_gate") as any;
 assert.deepEqual([check.text, check.profile_button_label, check.confirm_button_label, check.still_not_following_text], ["Quick favor! Tap below to follow, then hit the second button for the link.", "Follow my page", "Send me the link ✅", "I can't see your follow yet. Follow first and tap again 🙏"]);
 assert.ok([check.profile_button_label, check.confirm_button_label].every((t) => t.length <= 20), "fits on Instagram's buttons");

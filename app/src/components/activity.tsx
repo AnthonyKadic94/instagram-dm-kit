@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { Daily } from "@/lib/funnel-shape";
+import { PERIODS, type Daily, type Period } from "@/lib/funnel-shape";
 import { DummyBadge } from "./funnel";
 
 const HEIGHT = 210;
@@ -35,15 +35,17 @@ function curve(p: [number, number][]) {
   }, `M${p[0][0]} ${p[0][1]}`);
 }
 
-const RANGES = { month: { label: "Month", days: 30, text: "last 30 days" }, quarter: { label: "Quarter", days: 91, text: "last 3 months" }, year: { label: "Year", days: 364, text: "last 12 months" } };
-type Range = keyof typeof RANGES;
-type Row = { label: string; values: (number | null)[] };
+/** Week and month: every day has a number below. Quarter: a date now and then. Year: the months, with a point per week. */
+type Range = "month" | "quarter" | "year";
+/** color: this row can be a line of its own in the chart, below the total. */
+export type Row = { label: string; values: (number | null)[]; color?: string };
 const sum = (list: (number | null)[]) => list.reduce<number | null>((all, n) => (n === null ? all : (all ?? 0) + n), null);
 
 /** What happened per day: everything together, or the part chosen in the funnel. Follows the reel chosen there too. */
-export function ActivityCard({ days: every, parts, reel, part, setPart, color, dummy }: { days: string[]; parts: Daily[]; reel: string; part: string | null; setPart: (key: string | null) => void; color: string | null; dummy?: boolean }) {
-  const [range, setRange] = useState<Range>("month");
-  const { days: count, text } = RANGES[range];
+export function ActivityCard({ days: every, parts, reel, part, setPart, color, dummy, period, setPeriod }: { days: string[]; parts: Daily[]; reel: string; part: string | null; setPart: (key: string | null) => void; color: string | null; dummy?: boolean; period: Period; setPeriod: (p: Period) => void }) {
+  const { days: count, label } = PERIODS.find((p) => p.key === period)!;
+  const text = label.toLowerCase();
+  const range: Range = period === "week" ? "month" : period;
   const size = range === "year" ? 7 : 1; // a year is shown per week, or it would be one big scribble
   const start = every.length - count;
   const starts = Array.from({ length: count / size }, (_, i) => start + i * size);
@@ -59,10 +61,10 @@ export function ActivityCard({ days: every, parts, reel, part, setPart, color, d
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="card-title">{part ? chosen[0].label : "Actions"} <span className="whitespace-nowrap">per {size === 7 ? "week" : "day"}</span></h2>
-          <p className="mt-0.5 text-[14px] text-muted">{all === null ? text[0].toUpperCase() + text.slice(1) : <><b className="num font-semibold text-ink">{full(all)}</b> {since ? `since ${since}` : `in the ${text}`}</>}</p>
+          <p className="mt-0.5 text-[14px] text-muted">{all === null ? label : <><b className="num font-semibold text-ink">{full(all)}</b> {since ? `since ${since}` : `in the ${text}`}</>}</p>
         </div>
-        <select aria-label="Time frame" className={`${pill} shrink-0`} value={range} onChange={(e) => setRange(e.target.value as Range)}>
-          {Object.entries(RANGES).map(([k, r]) => <option key={k} value={k}>{r.label}</option>)}
+        <select aria-label="Time frame" className={`${pill} shrink-0`} value={period} onChange={(e) => setPeriod(e.target.value as Period)}>
+          {PERIODS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
         </select>
       </div>
       <div className="flex items-center justify-between gap-3">
@@ -72,14 +74,16 @@ export function ActivityCard({ days: every, parts, reel, part, setPart, color, d
         </select>
         {dummy && <DummyBadge />}
       </div>
-      {all ? <Chart key={`${reel} ${part} ${range}`} range={range} days={starts.map((s) => every[s])} rows={rows} totals={totals} color={color} />
+      {all ? <Chart key={`${reel} ${part} ${period}`} range={range} days={starts.map((s) => every[s])} rows={rows} totals={totals} color={color} />
         : <p className="inset p-4 text-[14px] text-muted">{all === null ? "Instagram only tells the total views, not the views per day. The app now writes the total down every night, so this fills up from tomorrow." : since ? "No new views counted yet. The app writes the total down every night." : `Nothing happened in the ${text}.`}</p>}
       {since && all ? <p className="text-[12px] leading-snug text-muted">Instagram only tells the total. The app writes it down every night, so views per {size === 7 ? "week" : "day"} start on {since}.</p> : null}
     </section>
   );
 }
 
-export function Chart({ range, days, rows, totals: given, color }: { range: Range; /** First day of each point. */ days: string[]; rows: Row[]; totals: (number | null)[]; color: string | null }) {
+export function Chart({ range, days, rows, totals: given, color, unit: named, split = false }: { range: Range; /** First day of each point. */ days: string[]; rows: Row[]; totals: (number | null)[]; color: string | null; /** What is counted: one, several. The colour is then used as it is. */ unit?: [string, string]; /** Show the rows that have a colour as lines. */ split?: boolean }) {
+  const own = rows.filter((r) => r.color);
+  const listed = own.length ? split : rows.length > 1; // the rows are in the box with numbers too
   const from = given.findIndex((n) => n !== null); // the line starts where something is known
   const totals = given.map((n) => n ?? 0);
   const box = useRef<HTMLDivElement>(null);
@@ -112,8 +116,8 @@ export function Chart({ range, days, rows, totals: given, color }: { range: Rang
   const label = (d: number) => (range === "month" ? Number(days[d].slice(8)) : date(days[d], range === "year" ? { month: "short" } : { day: "numeric", month: "short" }));
   const end = (d: number) => new Date(Date.parse(`${days[d]}T12:00:00Z`) + 6 * 86_400_000).toISOString().slice(0, 10);
   const say = (d: number) => (range === "year" ? `${date(days[d], { day: "numeric", month: "short" })} – ${date(end(d), { day: "numeric", month: "short", year: "numeric" })}` : d === last ? "Today" : date(days[d], { weekday: "short", day: "numeric", month: "short" }));
-  const wide = rows.length > 1 ? 196 : range === "year" ? 168 : 124;
-  const unit = (n: number) => (rows.length > 1 ? (n === 1 ? "action" : "actions") : "");
+  const wide = listed ? (own.length ? 214 : 196) : range === "year" ? 168 : 124;
+  const unit = (n: number) => (named ? named[n === 1 ? 0 : 1] : rows.length > 1 ? (n === 1 ? "action" : "actions") : "");
   const point = (e: React.PointerEvent) => setOn(Math.min(last, Math.max(from, Math.round((e.clientX - box.current!.getBoundingClientRect().left - LEFT) / gap))));
   const key = (e: React.KeyboardEvent) => {
     const to = { ArrowLeft: (on ?? last + 1) - 1, ArrowRight: (on ?? peak - 1) + 1, Home: from, End: last }[e.key];
@@ -124,7 +128,7 @@ export function Chart({ range, days, rows, totals: given, color }: { range: Rang
   };
 
   return (
-    <div ref={box} data-chart={seen && width ? "on" : "off"} className={`relative select-none ${color ? "" : "text-live"}`} style={{ height: HEIGHT + (range === "month" ? 42 : 24), color: color ? `color-mix(in oklab, ${color} 74%, var(--ink))` : undefined }}>
+    <div ref={box} data-chart={seen && width ? "on" : "off"} className={`relative select-none ${color ? "" : "text-live"}`} style={{ height: HEIGHT + (range === "month" ? 42 : 24), color: named && color ? color : color ? `color-mix(in oklab, ${color} 74%, var(--ink))` : undefined }}>
       {width > 0 && (
         <>
           <svg aria-hidden width={width} height={HEIGHT + 24} className="absolute inset-0 overflow-visible">
@@ -141,7 +145,12 @@ export function Chart({ range, days, rows, totals: given, color }: { range: Rang
             <svg aria-hidden width={width} height={HEIGHT + 2} className="overflow-visible">
               <defs><linearGradient id="activity" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="currentColor" stopOpacity="0.32" /><stop offset="1" stopColor="currentColor" stopOpacity="0.02" /></linearGradient></defs>
               <path d={`${line}L${x(last)} ${HEIGHT}L${x(from)} ${HEIGHT}Z`} fill="url(#activity)" />
-              <path d={line} fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinejoin="round" strokeLinecap="round" />
+              {own.length > 0 && points.length > 1 && (
+                <g className={`transition-opacity duration-500 ease-in-out motion-reduce:transition-none ${split ? "" : "opacity-0"}`}>
+                  {own.map((r, i) => <path key={i} d={curve(r.values.map((n, d) => [x(d), y(n ?? 0)] as [number, number]).slice(from))} fill="none" stroke={r.color} strokeWidth="1.75" strokeLinejoin="round" strokeLinecap="round" />)}
+                </g>
+              )}
+              <path d={line} fill="none" stroke="currentColor" strokeWidth={own.length && split ? 3 : 2.25} strokeLinejoin="round" strokeLinecap="round" />
               {on === null && (
                 <>
                   <circle cx={x(peak)} cy={y(totals[peak])} r="4.5" fill="currentColor" className="stroke-edge" strokeWidth="2" />
@@ -159,9 +168,9 @@ export function Chart({ range, days, rows, totals: given, color }: { range: Rang
               <div className="pointer-events-none absolute top-0 z-10 rounded-2xl bg-solid p-3 text-[12px] text-ink shadow-[0_10px_34px_rgba(20,21,23,0.2)] ring-1 ring-ink/10" style={{ width: wide, left: x(on) + 14 + wide <= width ? x(on) + 14 : Math.max(0, x(on) - 14 - wide) }}>
                 <p className="text-muted">{say(on)}</p>
                 <p className="mt-0.5 text-[17px] font-bold leading-tight"><span className="num">{full(totals[on])}</span> <span className="text-[12px] font-medium text-muted">{unit(totals[on])}</span></p>
-                {rows.length > 1 && (
+                {listed && (
                   <ul className="mt-2 space-y-1 border-t border-line pt-2">
-                    {rows.map((r) => <li key={r.label} className="flex justify-between gap-2"><span className="min-w-0 truncate text-muted">{r.label}</span><span className="num font-semibold">{full(r.values[on] ?? 0)}</span></li>)}
+                    {(own.length ? [...rows].sort((a, b) => (b.values[on] ?? 0) - (a.values[on] ?? 0)) : rows).map((r, i) => <li key={i} className="flex items-center gap-2">{r.color && <i aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ background: r.color }} />}<span className="min-w-0 flex-1 truncate text-muted">{r.label}</span><span className="num font-semibold">{full(r.values[on] ?? 0)}</span></li>)}
                   </ul>
                 )}
               </div>

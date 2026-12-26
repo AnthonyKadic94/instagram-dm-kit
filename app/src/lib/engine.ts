@@ -6,7 +6,7 @@ import { matchesKeyword } from "./keywords";
 import { checkFollow, claimAdvance, loadRun, logMessage, profileIsOld, refreshProfile, settings, track, upsertContact, vars, type WithCustom } from "./engine-data";
 import { sendFollowGate, sendText } from "./engine-send";
 import { executeRun } from "./engine-run";
-import { buttonAction, mediaIds, type Automation, type Contact, type Run } from "./types";
+import { buttonAction, mediaIds, nextNumber, type Automation, type Contact, type Run } from "./types";
 
 /* The engine: what comes in from Instagram, and which conversation it starts or continues.
    engine-run.ts runs the steps, engine-send.ts sends, engine-data.ts reads and writes the database. */
@@ -293,13 +293,15 @@ async function handleAction(runId: string, action: string, contact: Contact) {
       if (step.type !== "opening_dm") return;
       if (!(await claimAdvance(run, { data: { ...run.data, opened: true } }))) return;
       if (!run.data?.opened) await track("opened", { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id }); // a tap on a link button counted already
+      else if (buttonAction(step) === "next") await track("next_tapped", { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id, meta: { tap: 0 } }); // after a follow check, which counted as "opened"
       await refreshProfile(contact);
       return executeRun(run.id);
     }
     case "NEXT": {
       if (step.type !== "message") return;
-      if (await claimAdvance(run)) return executeRun(run.id);
-      return;
+      if (!(await claimAdvance(run))) return;
+      await track("next_tapped", { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id, meta: { tap: nextNumber(automation.steps, run.step_index) } });
+      return executeRun(run.id);
     }
     case "FOLLOWED": {
       if (step.type !== "follow_gate") return;

@@ -69,6 +69,8 @@ export function HealthProvider({ children, url = "/api/health" }: { children: Re
 }
 
 const useHealth = () => useContext(HealthContext);
+/** Checked, and nothing is broken: the tour waits for this (tour.tsx). */
+export const useAllWell = () => { const { report, checking } = useHealth(); return !checking && !!report && !broken(report).length; };
 const broken = (r: HealthReport | null) => (r?.checks || []).filter((c) => c.status === "broken");
 const warnings = (r: HealthReport | null) => (r?.checks || []).filter((c) => c.status === "warn");
 /** "at 14:05" today, otherwise "yesterday at 14:05" or "on Monday at 14:05". */

@@ -10,6 +10,29 @@ assert.deepEqual(funnelStages(a({ steps: [step({ type: "opening_dm", text: "Hi",
 assert.deepEqual(funnelStages(a({ steps: [step({ type: "opening_dm", text: "Hi", button_label: "Go", button_action: "link" }), step({ type: "ask_email", text: "" })] })).map((s) => s.key), ["start", "link", "email"]);
 assert.deepEqual(funnelStages(a({ trigger_type: "dm_keyword" })).map((s) => s.key), ["start", "follow", "email", "link"]);
 
+// Every place where someone can stop is a stage, in the order of the messages.
+const open = step({ type: "opening_dm", text: "Hi", button_label: "Go", button_action: "next" }), gate = step({ type: "follow_gate", text: "" }), next = (link_label?: string) => step({ type: "message", text: "x", button_action: "next", link_label }), end = step({ type: "deliver", text: "", button_label: "Open" });
+const labels = (steps: Step[], o = {}) => funnelStages(a({ steps, ...o })).map((s) => s.label);
+assert.deepEqual(labels([open, next("Tell me more"), gate, next(), end]), ["Commented the word", "Tapped the DM button", "Tapped “Tell me more”", "Follows you", "Tapped “Next”", "Clicked the link"]);
+assert.deepEqual(labels([gate, open, end]), ["Commented the word", "Follows you", "Tapped the DM button", "Clicked the link"]);
+assert.deepEqual(labels([gate, open, end], { trigger_type: "dm_keyword" }), ["Sent you the word", "Follows you", "Clicked the link"]);
+assert.deepEqual(labels([open, end, next("Last")]), ["Commented the word", "Tapped the DM button", "Clicked the link"], "a next button without a next message does nothing");
+{
+  const ev = (run_id: string, type: string, tap?: number): FunnelEvent => ({ type, run_id, contact_id: run_id, media_id: "r1", tap });
+  const count = (steps: Step[], list: FunnelEvent[]) => buildFunnels(a({ media_id: "r1", steps }), list, null, [])[0].stages.slice(1).map((s) => s.value);
+  // 1 stops at the first next button, 2 at the follow check, 3 at the second button, 4 does everything, 5 did everything before taps were written down
+  assert.deepEqual(count([open, next("A"), gate, next("B"), end], [
+    ...["1", "2", "3", "4", "5"].flatMap((r) => [ev(r, "keyword_matched"), ev(r, "opened")]),
+    ...["2", "3", "4"].map((r) => ev(r, "next_tapped", 1)), ...["3", "4", "5"].map((r) => ev(r, "follow_confirmed")),
+    ev("4", "next_tapped", 2), ev("4", "next_tapped", 2), ev("4", "link_clicked"), ev("5", "link_clicked"),
+  ]), [5, 5, 4, 3, 2, 2]);
+  // Check first. 1 taps the check without following, 2 follows and stops, 3 followed already and taps, 4 follows and taps
+  assert.deepEqual(count([gate, open, end], [
+    ...["1", "2", "3", "4"].map((r) => ev(r, "keyword_matched")), ev("1", "opened"), ev("2", "opened"), ev("2", "follow_confirmed"),
+    ev("3", "follow_confirmed"), ev("3", "opened"), ev("4", "opened"), ev("4", "follow_confirmed"), ev("4", "next_tapped", 0), ev("4", "link_clicked"),
+  ]), [4, 3, 2, 1]);
+}
+
 const e = (type: string, media_id: string, run_id: string | null = null): FunnelEvent => ({ type, media_id, run_id, contact_id: "c" });
 const events = [
   ...Array.from({ length: 4 }, () => e("keyword_matched", "r1")), e("keyword_matched", "r2"),
@@ -83,6 +106,35 @@ import { lastDays } from "../src/lib/days";
   });
 }
 console.log("✅ actions per day add up to the funnel");
+
+// The time filter
+import { during, lastOf, PERIODS } from "../src/lib/funnel-shape";
+{
+  const days = lastDays(364, Date.parse("2026-12-25T12:00:00Z"));
+  const ago = (n: number) => `${days[363 - n]}T12:00:00Z`;
+  const e = (type: string, media_id: string, n: number, i: number) => ({ type, run_id: `${media_id}${n}${i}`, contact_id: "c", media_id, created_at: ago(n) });
+  const list = [["r1", 0, 2], ["r1", 6, 3], ["r1", 7, 5], ["r2", 29, 7], ["r2", 30, 11], ["r1", 90, 13], ["r2", 91, 17], ["r2", 363, 19]].flatMap(([m, n, k]) => Array.from({ length: k as number }, (_, i) => e("keyword_matched", m as string, n as number, i)));
+  list.push({ ...e("keyword_matched", "r1", 0, 9), created_at: "2020-01-01T00:00:00Z" });
+  const perDay = (from: number) => days.map((_, i) => (i >= from ? 10 : null));
+  // r1: older post, views written down for the last 10 days. r2: posted 20 days ago.
+  const [all, r1, r2] = buildFunnels(a({}), list, { r1: 9000, r2: 400 }, [], days, { r1: perDay(354), r2: perDay(343) }, { r1: "2020-01-01", r2: days[343] });
+  const at = (f: typeof all, key: string) => PERIODS.map((p) => during(f.stages, p.key).find((s) => s.key === key)!.value);
+  assert.deepEqual(at(all, "start"), [5, 17, 41, 77]);
+  assert.equal(during(all.stages, "").find((s) => s.key === "start")!.value, 78, "all time also has what is older than a year");
+  assert.deepEqual(at(all, "start"), at(r1, "start").map((n, i) => n! + at(r2, "start")[i]!), "all reels = the reels added up");
+  assert.deepEqual(at(r1, "views"), [70, null, null, null], "older post: only when every day is known");
+  assert.deepEqual(at(r2, "views"), [70, 400, 400, 400], "posted in the period: all its views");
+  assert.deepEqual(at(all, "views"), [140, null, null, null]);
+  assert.deepEqual(lastOf([1, 2]), [null, null, null, null]);
+  for (const f of all.daily.slice(1)) assert.deepEqual(at(all, f.key), PERIODS.map((p) => f.perDay.slice(-p.days).reduce<number>((x, y) => x + y!, 0)), "same as the chart");
+  const dummy = exampleData(["a", "b", "c"].map(reel), { a: 30_800_000, b: 1_820_000, c: 1_380_000 }).automations[0].funnels;
+  for (const p of PERIODS) {
+    const [sum, ...each] = dummy.map((f) => during(f.stages, p.key).map((s) => s.value!));
+    assert.deepEqual(sum, sum.map((_, i) => each.reduce((n, r) => n + r[i], 0)));
+    sum.forEach((x, i) => assert.ok(!i || x < sum[i - 1]));
+  }
+}
+console.log("✅ time filter: every period adds up and matches the chart");
 
 // Views per day, from the totals written down every night
 import { viewsPerDay } from "../src/lib/view-days";
