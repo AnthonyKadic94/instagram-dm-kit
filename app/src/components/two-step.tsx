@@ -29,6 +29,7 @@ export function TwoStep({ on }: { on: boolean }) {
         <span>
           Two-step login
           <span className="block text-[13px] text-muted">{on ? "On. You need your password and a code from your phone." : "Also asks for a code from an app on your phone."}</span>
+          {on && <span className="mt-1.5 block border-l-2 border-green pl-3 text-[13px]">Type: authenticator app <span className="text-muted">(such as Google Authenticator)</span></span>}
         </span>
         <button type="button" disabled={busy} aria-busy={busy} onClick={() => { setProblem(""); if (on) setStop(true); else void begin(); }} className="btn shrink-0">{on ? "Turn off" : "Turn on"}</button>
       </div>

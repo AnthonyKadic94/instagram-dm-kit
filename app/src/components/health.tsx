@@ -228,8 +228,8 @@ export function HealthList({ recheck }: { recheck?: string }) {
   return (
     <section className="card overflow-hidden">
       <button type="button" aria-expanded={open} aria-controls="health-checks" className="flex w-full cursor-pointer items-center gap-3 px-5 py-4 text-left transition active:bg-fill" onClick={() => setOpen(!open)}>
+        <span className="min-w-0 flex-1"><b className="card-title">Health check</b><span className="text-[14px] text-muted">: {line[0].toLowerCase() + line.slice(1)}</span></span>
         {checking ? <span className="spinner" /> : <Mark tone={bad ? "red" : warn || failed || !report ? "orange" : "green"} />}
-        <span className="min-w-0 flex-1"><b className="card-title">Health check</b><span className="text-[14px] text-muted"> · {line}</span></span>
         <svg viewBox="0 0 24 24" className={`h-5 w-5 shrink-0 text-muted transition-transform duration-300 ${open ? "rotate-180" : ""}`} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
       </button>
       <div id="health-checks" inert={!open} className={`grid transition-[grid-template-rows] duration-300 ease-in-out motion-reduce:transition-none ${open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>

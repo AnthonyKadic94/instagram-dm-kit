@@ -184,7 +184,11 @@ export async function updateContact(id: string, formData: FormData): Promise<str
   const tags = String(formData.get("tags") || "").split(",").map((t) => t.trim()).filter(Boolean);
   const newsletter_status = String(formData.get("newsletter_status") || "none");
   if (!(newsletter_status in MAY_EMAIL)) return "Choose if you may email them.";
-  const { error } = await db().from("contacts").update({ email, tags, newsletter_status }).eq("id", id);
+  // A "Yes" the owner fills in needs a date too, and must not look like an answer from the chat.
+  const { data: before, error: unread } = await db().from("contacts").select("newsletter_status").eq("id", id).maybeSingle();
+  if (unread) return unread.message;
+  const byHand = newsletter_status === "subscribed" && before?.newsletter_status !== "subscribed" ? { newsletter_consent_at: new Date().toISOString(), newsletter_consent_text: "Filled in by hand, not asked in the chat" } : {};
+  const { error } = await db().from("contacts").update({ email, tags, newsletter_status, ...byHand }).eq("id", id);
   revalidatePath(`/contacts/${id}`);
   return error?.message ?? null;
 }
@@ -260,6 +264,26 @@ export async function sendManualReply(contactId: string, text: string, replaces?
 
 // ------------------------------------------------------------------ settings
 
+/** A new Instagram token. Only saved when Instagram accepts it. */
+export async function saveToken(formData: FormData) {
+  await requireOwner();
+  const token = String(formData.get("access_token") || "").trim();
+  if (!token) redirect(`/settings?error=${encodeURIComponent("Paste a token first.")}`);
+  let me;
+  try {
+    me = await ig.getTokenAccount(token);
+  } catch (e) {
+    redirect(`/settings?error=${encodeURIComponent(`Token check failed: ${String(e)}`)}`);
+  }
+  // Unified Login system-user tokens don't expire.
+  const { error } = await db().from("settings").update({ access_token: token, ig_user_id: me.id, ig_username: me.username, token_expires_at: null, updated_at: new Date().toISOString() }).eq("id", 1);
+  if (error) redirect(`/settings?error=${encodeURIComponent(`Not saved: ${error.message}`)}`);
+  ig.clearCredsCache();
+  revalidateTag(ig.IG_CACHE_TAG, { expire: 0 }); // new token or account: show it right away
+  revalidatePath("/", "layout");
+  redirect("/settings?saved=1");
+}
+
 export async function saveSettings(formData: FormData) {
   await requireOwner();
   const get = (k: string) => {
@@ -270,24 +294,10 @@ export async function saveSettings(formData: FormData) {
     email_from: get("email_from"),
     email_reply_to: get("email_reply_to"),
     brand_name: get("brand_name"),
-    default_reply: get("default_reply"),
     retention_days: Number(get("retention_days") || 730),
     global_pause: formData.get("global_pause") === "on",
     updated_at: new Date().toISOString(),
   };
-  const token = get("access_token");
-  if (token) {
-    // verify the token and pull the account id + username from Instagram
-    try {
-      const me = await ig.getTokenAccount(token);
-      patch.access_token = token;
-      patch.ig_user_id = me.id;
-      patch.ig_username = me.username;
-      patch.token_expires_at = null; // Unified Login system-user tokens don't expire
-    } catch (e) {
-      redirect(`/settings?error=${encodeURIComponent(`Token check failed: ${String(e)}`)}`);
-    }
-  }
   const { error } = await db().from("settings").update(patch).eq("id", 1);
   if (error) redirect(`/settings?error=${encodeURIComponent(`Not saved: ${error.message}`)}`);
   const wait = cleanWait(get("wait_hours"));

@@ -172,14 +172,14 @@ async function handleMessaging(ev: MessagingEvent) {
   const text = ev.message?.text?.trim() || ev.postback?.title || null;
   await logMessage(contact.id, "in", text, ev.postback ? { postback: ev.postback } : ev.message?.attachments ? { attachments: ev.message.attachments } : ev.message?.is_unsupported ? { unsupported: true } : undefined, ev.message?.mid || ev.postback?.mid);
   try {
-    if (!s?.global_pause) await answerMessage(ev, contact, text, s);
+    if (!s?.global_pause) await answerMessage(ev, contact, text);
   } finally {
     // after the answer, so it never slows a reply down
     if (profileIsOld(contact as Contact & WithCustom)) await refreshProfile(contact);
   }
 }
 
-async function answerMessage(ev: MessagingEvent, contact: Contact, text: string | null, s: Awaited<ReturnType<typeof settings>>) {
+async function answerMessage(ev: MessagingEvent, contact: Contact, text: string | null) {
   const payload = ev.postback?.payload || ev.message?.quick_reply?.payload;
   if (payload?.startsWith("RUN:")) {
     const [, runId, action] = payload.split(":");
@@ -216,15 +216,6 @@ async function answerMessage(ev: MessagingEvent, contact: Contact, text: string 
     if (start === 1) await track("opened", { automation_id: match.id, contact_id: contact.id, run_id: runId });
     await executeRun(runId);
     return;
-  }
-
-  // Default reply (max once per 24h per person)
-  if (s?.default_reply && text) {
-    const last = (contact as unknown as { custom: Record<string, string> }).custom?.last_default_reply;
-    if (!last || Date.now() - new Date(last).getTime() > 24 * 3600_000) {
-      await sendText(contact, s.default_reply);
-      await db().from("contacts").update({ custom: { ...((contact as unknown as { custom: object }).custom || {}), last_default_reply: new Date().toISOString() } }).eq("id", contact.id);
-    }
   }
 }
 

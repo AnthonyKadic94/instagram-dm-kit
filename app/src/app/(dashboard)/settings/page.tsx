@@ -5,9 +5,10 @@ import { requireOwner } from "@/lib/auth";
 import { getHide, getMenu, getTheme, THEME_COLOR } from "@/lib/theme";
 import { waitHours } from "@/lib/wait";
 import { canConnect } from "@/lib/connect";
-import { logout, saveSettings, subscribeWebhooks } from "../actions";
+import { logout, saveSettings, saveToken, subscribeWebhooks } from "../actions";
 import { HealthAlert, HealthList } from "@/components/health";
 import { BackFromSettings } from "@/components/nav";
+import { Fold } from "@/components/fold";
 import { HideSwitch } from "@/components/hide-switch";
 import { Eye, Private, RevealArea } from "@/components/private";
 import { UpdateSettings } from "@/components/update";
@@ -43,6 +44,7 @@ export default async function Settings(props: PageProps<"/settings">) {
     chosenMeasures(),
   ]);
   const { me, error: igError } = igResult;
+  const emailReady = emailEnabled() && !!(s?.email_from || process.env.EMAIL_FROM);
   const app = (process.env.APP_URL || "https://YOUR-APP.vercel.app").replace(/\/$/, "");
 
   return (
@@ -67,11 +69,58 @@ export default async function Settings(props: PageProps<"/settings">) {
         <MenuChoice place={menu} />
       </section>
 
-      <section id="overview" className="card scroll-mt-6 space-y-2 p-5">
-        <h2 className="card-title">Overview graph</h2>
-        <p className="text-[13px] text-muted">What you see under Activity on the Overview.</p>
+      <Fold title="Overview graph">
+        <p className="mb-2 text-[13px] text-muted">What you see under Activity on the Overview.</p>
         <MeasureSettings saved={measures} />
-      </section>
+      </Fold>
+
+      <form action={saveSettings} className="space-y-4">
+        <section className="card space-y-3 p-5">
+          <h2 className="card-title">Email</h2>
+          <p className="text-[13px] text-muted">Sends people their link by email too, from your own address. For newsletters, see Contacts.</p>
+          <p className="flex items-center gap-1.5 text-[13px] text-muted">
+            <i className={`h-1.5 w-1.5 shrink-0 rounded-full ${emailReady ? "bg-green" : "bg-orange"}`} />
+            {emailReady ? "Resend is set up." : emailEnabled() ? "Fill in the address below: until then, no emails are sent." : "Not set up yet, so no emails are sent. People still get their link in the DM."}
+          </p>
+          {!emailReady && <p className="text-[13px] text-muted">Your address alone is not enough: a free Resend account sends the emails for you, and you prove there that the domain is yours. An address at Gmail or Outlook can&apos;t be used. Ask Claude Code in the folder of this app: “Help me set up Resend for the emails.”</p>}
+          <div className="grid gap-3 md:grid-cols-2">
+            <RevealArea className="md:col-span-2"><label className="label">Send from (an address on your own domain) <Eye /></label><input name="email_from" defaultValue={s?.email_from || ""} placeholder="Your Name <hello@yourdomain.com>" className="input private" /></RevealArea>
+            <RevealArea><label className="label">Reply-to <Eye /></label><input name="email_reply_to" defaultValue={s?.email_reply_to || ""} className="input private" /></RevealArea>
+            <div><label className="label">Brand name (email footer)</label><input name="brand_name" defaultValue={s?.brand_name || ""} className="input" /></div>
+          </div>
+        </section>
+
+        <section className="card space-y-4 p-5">
+          <h2 className="card-title">Automations</h2>
+          <label className="flex items-center justify-between gap-4 text-[15px]">
+            <span>
+              Global pause
+              <span className="block text-[13px] text-muted">Stops all automations immediately.</span>
+            </span>
+            <input type="checkbox" role="switch" name="global_pause" defaultChecked={!!s?.global_pause} className="switch" />
+          </label>
+          <div className="flex items-center justify-between gap-4 text-[15px]">
+            <label htmlFor="wait-hours">
+              Works again for the same person after
+              <span className="block text-[13px] text-muted">Counts for all your automations. With 24 hours, someone who comments a few times gets your DM only once that day. With 1 hour, they can ask for it again sooner, but may also get it several times a day.</span>
+            </label>
+            <span className="flex shrink-0 items-center gap-2">
+              <input id="wait-hours" name="wait_hours" type="number" inputMode="numeric" min={0} max={8760} step={1} required defaultValue={wait} className="input num !w-20 text-center" />
+              hours
+            </span>
+          </div>
+        </section>
+
+        <section className="card space-y-4 p-5">
+          <h2 className="card-title">Privacy</h2>
+          <div className="max-w-xs">
+            <label className="label">Delete inactive contacts after (days)</label>
+            <input name="retention_days" type="number" inputMode="numeric" min={30} defaultValue={s?.retention_days ?? 730} className="input" />
+          </div>
+          <p className="text-[13px] text-muted">GDPR storage limitation. People who left their email and said yes to emails are kept until you delete them.</p>
+        </section>
+        <SubmitButton pendingText="Saving…" className="btn-primary w-full py-3 md:w-auto">Save settings</SubmitButton>
+      </form>
 
       <section className="card space-y-4 p-5">
         <h2 className="card-title">Instagram connection</h2>
@@ -106,61 +155,13 @@ export default async function Settings(props: PageProps<"/settings">) {
         </div>
       </section>
 
-      <form action={saveSettings} className="space-y-4">
-        <section id="token" className="card scroll-mt-6 space-y-3 p-5">
-          <h2 className="card-title">Access token</h2>
-          <p className="text-[13px] text-muted">Paste a new Instagram token to replace the current one. It is checked with Instagram before saving. Leave empty to keep the current token.</p>
-          <input name="access_token" type="password" className="input font-mono" placeholder="EAA…" autoComplete="off" />
-        </section>
-
-        <section className="card space-y-3 p-5">
-          <h2 className="card-title">Email</h2>
-          <p className="text-[13px] text-muted">For sending someone their link by email too. Newsletters go out through your own mailing service: see Contacts.</p>
-          <p className="flex items-center gap-1.5 text-[13px] text-muted">
-            <i className={`h-1.5 w-1.5 rounded-full ${emailEnabled() ? "bg-green" : "bg-orange"}`} />
-            {emailEnabled() ? "Resend API key found." : "RESEND_API_KEY / EMAIL_FROM are missing, so emails are skipped."}
-          </p>
-          <div className="grid gap-3 md:grid-cols-2">
-            <RevealArea className="md:col-span-2"><label className="label">From (must be on your verified Resend domain) <Eye /></label><input name="email_from" defaultValue={s?.email_from || ""} placeholder="Your Name <hello@yourdomain.com>" className="input private" /></RevealArea>
-            <RevealArea><label className="label">Reply-to <Eye /></label><input name="email_reply_to" defaultValue={s?.email_reply_to || ""} className="input private" /></RevealArea>
-            <div><label className="label">Brand name (email footer)</label><input name="brand_name" defaultValue={s?.brand_name || ""} className="input" /></div>
-          </div>
-        </section>
-
-        <section className="card space-y-4 p-5">
-          <h2 className="card-title">Automations</h2>
-          <label className="flex items-center justify-between gap-4 text-[15px]">
-            <span>
-              Global pause
-              <span className="block text-[13px] text-muted">Stops all automations immediately.</span>
-            </span>
-            <input type="checkbox" role="switch" name="global_pause" defaultChecked={!!s?.global_pause} className="switch" />
-          </label>
-          <div className="flex items-center justify-between gap-4 text-[15px]">
-            <label htmlFor="wait-hours">
-              Works again for the same person after
-              <span className="block text-[13px] text-muted">Counts for all your automations.</span>
-            </label>
-            <span className="flex shrink-0 items-center gap-2">
-              <input id="wait-hours" name="wait_hours" type="number" inputMode="numeric" min={0} max={8760} step={1} required defaultValue={wait} className="input num !w-20 text-center" />
-              hours
-            </span>
-          </div>
-          <div>
-            <label className="label">Default reply to DMs that match no keyword (optional, at most once per 24 hours per person)</label>
-            <textarea name="default_reply" defaultValue={s?.default_reply || ""} rows={2} className="input" />
-          </div>
-        </section>
-
-        <section className="card space-y-4 p-5">
-          <h2 className="card-title">Privacy</h2>
-          <div className="max-w-xs">
-            <label className="label">Delete inactive contacts after (days)</label>
-            <input name="retention_days" type="number" inputMode="numeric" min={30} defaultValue={s?.retention_days ?? 730} className="input" />
-          </div>
-          <p className="text-[13px] text-muted">GDPR storage limitation. People who left their email and said yes to emails are kept until you delete them.</p>
-        </section>
-        <SubmitButton pendingText="Saving…" className="btn-primary w-full py-3 md:w-auto">Save settings</SubmitButton>
+      <form action={saveToken} id="token" className="card scroll-mt-6 space-y-3 p-5">
+        <h2 className="card-title">Access token</h2>
+        <p className="text-[13px] text-muted">Only needed when Instagram is no longer connected. Paste a new token: it is checked with Instagram before it replaces the old one.</p>
+        <div className="flex gap-2">
+          <input name="access_token" type="password" required aria-label="New access token" className="input min-w-0 flex-1 font-mono" placeholder="EAA…" autoComplete="off" />
+          <SubmitButton className="btn shrink-0" pendingText="Checking…">Save token</SubmitButton>
+        </div>
       </form>
 
       <section className="card space-y-4 p-5">

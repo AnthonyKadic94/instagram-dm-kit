@@ -32,6 +32,12 @@ export function FunnelCard({ data, title = "Funnel", choose, dummy }: { data: Fu
   // Views per period exist once the app has counted them on all those days.
   const later = chosen && !dummy && stages[0].key === "views" && stages[0].value === null && now.stages[0].value !== null;
   const ready = later && data.viewsSince ? new Date(Date.parse(`${data.viewsSince}T12:00:00Z`) + (chosen.days - 1) * 86_400_000).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" }) : null;
+  const when = (
+    <select aria-label="Period" className={`${pill} shrink-0`} value={period} onChange={(e) => { const p = e.target.value as Period | ""; setPeriod(p); setGraph(p || "month"); }}>
+      <option value="">All time</option>
+      {PERIODS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
+    </select>
+  );
   const card = (
     <section data-shared={choose ? undefined : a.id} className="card space-y-4 p-5">
       <div className="flex items-start justify-between gap-3">
@@ -40,9 +46,12 @@ export function FunnelCard({ data, title = "Funnel", choose, dummy }: { data: Fu
       </div>
       <div className="flex flex-wrap gap-2">
         {choose && (
-          <select aria-label="Automation" className={pill} value={a.id} onChange={(e) => { setAuto(e.target.value); setReel(""); }}>
-            {data.automations.map((x) => <option key={x.id} value={x.id}>{x.name}{x.active ? "" : " (off)"}</option>)}
-          </select>
+          <div className="flex w-full gap-2">
+            <select aria-label="Automation" className={`${pill} min-w-0`} value={a.id} onChange={(e) => { setAuto(e.target.value); setReel(""); }}>
+              {data.automations.map((x) => <option key={x.id} value={x.id}>{x.name}{x.active ? "" : " (off)"}</option>)}
+            </select>
+            {when}
+          </div>
         )}
         {reels.length > 0 && (
           <select aria-label="Reel" className={pill} value={now.key} onChange={(e) => setReel(e.target.value)}>
@@ -50,10 +59,7 @@ export function FunnelCard({ data, title = "Funnel", choose, dummy }: { data: Fu
             {reels.map((f, i) => <option key={f.key} value={f.key}>{i + 1}. {cut(data.posts[f.key]?.title || "Reel")}</option>)}
           </select>
         )}
-        <select aria-label="Period" className={pill} value={period} onChange={(e) => { const p = e.target.value as Period | ""; setPeriod(p); setGraph(p || "month"); }}>
-          <option value="">All time</option>
-          {PERIODS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
-        </select>
+        {!choose && when}
       </div>
       {post && (
         <div key={now.key} className="inset fade-in flex items-center gap-3 p-3">

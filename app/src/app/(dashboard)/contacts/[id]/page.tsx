@@ -50,7 +50,7 @@ export default async function ContactPage(props: PageProps<"/contacts/[id]">) {
           <div><label className="label">Email</label><input name="email" defaultValue={c.email || ""} className="input private" /></div>
           <div><label className="label">Tags (comma separated)</label><input name="tags" defaultValue={(c.tags || []).join(", ")} className="input" /></div>
           <div>
-            <label htmlFor="may-email" className="label">May you email them?</label>
+            <label htmlFor="may-email" className="label">Marketing consent</label>
             <select id="may-email" name="newsletter_status" defaultValue={c.newsletter_status} className="input">
               {Object.entries(MAY_EMAIL).filter(([k]) => k !== "pending" || c.newsletter_status === k).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
             </select>
@@ -62,7 +62,7 @@ export default async function ContactPage(props: PageProps<"/contacts/[id]">) {
           <Row k="Name" hide v={c.name} />
           <Row k="Follows you" v={c.is_follower === null ? "unknown" : c.is_follower ? "yes" : "no"} />
           <Row k="Email collected" v={c.email_collected_at && new Date(c.email_collected_at).toLocaleString()} />
-          <Row k="Said yes to emails" v={c.newsletter_consent_at && new Date(c.newsletter_consent_at).toLocaleString()} />
+          <Row k="Consent given on" v={c.newsletter_consent_at && new Date(c.newsletter_consent_at).toLocaleString()} />
           <Row k="Confirmed by email" v={c.newsletter_confirmed_at && new Date(c.newsletter_confirmed_at).toLocaleString()} />
           <Row k="The question they answered" v={c.newsletter_consent_text} />
           <Row k="First seen" v={new Date(c.created_at).toLocaleString()} />

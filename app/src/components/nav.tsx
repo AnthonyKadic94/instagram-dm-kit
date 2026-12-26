@@ -188,13 +188,14 @@ export function Dock() {
     <div aria-hidden style={{ viewTransitionName: "dock-fade" }} className="dock-fade"><i /><i /><i /><b /></div>
     <nav style={{ viewTransitionName: "dock" }} className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-[calc(env(safe-area-inset-bottom)+12px)] md:pb-5 side:max-md:hidden side:md:inset-y-0 side:md:right-auto side:md:p-0">
       <div className="pointer-events-auto relative flex items-center gap-0.5 rounded-full bg-dock p-1.5 shadow-[0_12px_40px_rgba(0,0,0,0.25)] side:md:w-[var(--side)] side:md:flex-col side:md:items-stretch side:md:gap-1 side:md:overflow-y-auto side:md:overflow-x-hidden side:md:rounded-none side:md:px-3.5 side:md:pb-5 side:md:pt-[calc(env(safe-area-inset-top)+20px)] side:md:shadow-[inset_-1px_0_0_rgba(255,255,255,0.07)]">
-        <div className="mb-5 hidden shrink-0 items-center gap-2.5 side:md:flex side:md:max-lg:justify-center">
+        <div className="hidden shrink-0 items-center gap-2.5 side:md:flex side:md:max-lg:justify-center">
           <LogoButton><HealthDot className="absolute -right-1 top-0 lg:hidden" /></LogoButton>
           <HomeLink className="flex min-w-0 flex-col gap-1.5 active:opacity-70 max-lg:hidden">
             <span className="text-[15px] font-semibold leading-none text-dock-ink">{APP}</span>
             <HeaderStatus />
           </HomeLink>
         </div>
+        <span aria-hidden className="mx-2.5 mb-3 mt-4 hidden h-px shrink-0 bg-dock-ink/15 side:md:block" />
         <DockPill at={DOCK.findIndex((t) => t.href === active)} />
         {DOCK.map((t) => {
           const on = active === t.href;

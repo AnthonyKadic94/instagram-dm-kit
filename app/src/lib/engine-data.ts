@@ -8,7 +8,7 @@ import type { Automation, Contact, Run } from "./types";
 
 export async function settings() {
   const { data } = await db().from("settings").select("*").eq("id", 1).single();
-  return data as { global_pause: boolean; default_reply: string | null; ig_user_id: string | null; ig_username: string | null } | null;
+  return data as { global_pause: boolean; ig_user_id: string | null; ig_username: string | null } | null;
 }
 
 export async function track(type: string, o: { automation_id?: string | null; contact_id?: string | null; run_id?: string | null; media_id?: string | null; meta?: Record<string, unknown> } = {}) {

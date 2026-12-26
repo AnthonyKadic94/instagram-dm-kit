@@ -87,7 +87,7 @@ assert.deepEqual(tables.events.at(-1)!.meta, { comment_id: "c9" }, "new comments
 // the contact filters, used by the page and the download
 tables.contacts = [{ ...person("A"), email: "a@x.y", newsletter_status: "subscribed" }, { ...person("B"), newsletter_status: "subscribed" }, { ...person("C"), email: "c@x.y", is_follower: true }, person("D")];
 const found = async (f: string) => ((await applyFilter(db().from("contacts").select("*"), cleanFilter(f))) as any).data.map((c: any) => c.igsid).join("");
-assert.deepEqual(await Promise.all(["all", "email", "subscribed", "followers", "nonsense"].map(found)), ["ABCD", "AC", "A", "C", "ABCD"]);
+assert.deepEqual(await Promise.all(["all", "email", "subscribed", "noconsent", "followers", "nonsense"].map(found)), ["ABCD", "AC", "A", "C", "C", "ABCD"]);
 
 // links in older emails: opening one only asks (email programs open links too), the button does it
 const { GET: askOut, POST: out } = await import("../src/app/api/newsletter/unsubscribe/route");

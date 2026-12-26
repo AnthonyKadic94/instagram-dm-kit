@@ -33,7 +33,7 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
   return new Response(JSON.stringify({ error: { message: "unexpected " + url.pathname } }), { status: 400 });
 }) as typeof fetch;
 
-tables.settings = [{ id: 1, ig_user_id: "BIZ", ig_username: "mybiz", access_token: "tok", global_pause: false, default_reply: null }];
+tables.settings = [{ id: 1, ig_user_id: "BIZ", ig_username: "mybiz", access_token: "tok", global_pause: false, default_reply: "Old reply from before 1.38" }];
 tables.automations = [{
   id: "a1", name: "Agent reel", active: true, trigger_type: "comment", keywords: ["agent", "workflow"], match_mode: "contains",
   media_id: "M1", public_reply_enabled: true, public_replies: ["Check your DMs!"], steps: olderSteps,
@@ -345,6 +345,7 @@ assert.equal(flow([{ ...direct, button_action: "none", button_label: "", text: "
   assert.equal(asked(), before + 1);
   await processPayload(dm({ message: { mid: "plain2", text: "hello again" } }) as any);
   assert.equal(asked(), before + 1, "not asked again within a day");
+  assert.ok(!JSON.stringify(calls).includes("Old reply"), "a message without a keyword is never answered, also with a default reply from an older version");
 }
 
 // shared reels, posts and profiles: saved with the message and recognised for the inbox preview

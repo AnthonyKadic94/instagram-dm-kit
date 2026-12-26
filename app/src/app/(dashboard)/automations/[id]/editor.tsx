@@ -30,6 +30,7 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
   const [keywords, setKeywords] = useState(initial.keywords.join(", "));
   const [error, setError] = useState<string | null>(null);
   const { saved, changed, begin } = useEdits();
+  const [tellConsent, setTellConsent] = useState(false); // pop-up about consent, when they start asking for emails
   const [items, setItems] = useState(library); // grows when something is added from here
   const nameField = useRef<HTMLTextAreaElement>(null);
   const [askDelete, setAskDelete] = useState(false);
@@ -95,6 +96,7 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
     const swapFirst = (to: Step) => { steps = steps.map((s) => (s === first ? to : s)); };
     const p = parked.current;
     if (to === "email") {
+      setTellConsent(true);
       // Already asked for after the link: move it in front instead of asking twice.
       const asked = steps.filter((s) => EMAIL_STEPS.includes(s.type));
       if (asked.length) p.email = asked;
@@ -197,6 +199,7 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
     // Straight in the DM: before the link it is the email flow of part 2, after the link it just comes next (permission first).
     if (t === "ask_email" && delivery === "direct") {
       if (firstLink < 0) return switchDelivery("email");
+      setTellConsent(true);
       return set("steps", [...a.steps, ...(a.steps.some((s) => s.type === "newsletter_optin") ? [] : [newStep("newsletter_optin")]), newStep(t)]);
     }
     return t === "newsletter_optin" && askFirst >= 0 ? addPermission() : set("steps", t === "opening_dm" ? (a.steps[0]?.type === "follow_gate" ? [a.steps[0], newStep(t), ...a.steps.slice(1)] : [newStep(t), ...a.steps]) : [...a.steps, t === "deliver" && delivery === "direct" ? ({ ...newStep(t), send_email: false } as Step) : newStep(t)]);
@@ -448,6 +451,10 @@ export default function Editor({ initial, media, mediaError, emailOn, library, r
         </button>
         <button type="button" className="btn-danger" disabled={pending} onClick={() => guard.exit && guard.leave(guard.exit)}>Leave without saving</button>
         <button type="button" className="btn" disabled={pending} onClick={guard.stay}>Keep editing</button>
+      </Popup>
+      <Popup open={tellConsent} onCancel={() => setTellConsent(false)} title="Ask for consent first" text={`An email address is personal data. Under European privacy law (GDPR), you may only send newsletters to people who clearly said yes. ${askFirst < 0 ? "Your automation asks that, before it asks for their email." : "Your automation doesn’t ask that yet: add the question."}`}>
+        <p className="mb-2 text-[14px] text-muted">In the question, say what you will send and how often, and that they can unsubscribe at any time. Also add a link to your <a href="/privacy" target="_blank" className="link">privacy page</a>.</p>
+        <button type="button" autoFocus className="btn-primary" onClick={() => setTellConsent(false)}>Got it</button>
       </Popup>
       {a.id && <RemovePopup id={a.id} name={initial.name} live={a.active} open={askDelete} onClose={() => setAskDelete(false)} onGone={() => { router.replace("/automations"); router.refresh(); }} />}
     </div>

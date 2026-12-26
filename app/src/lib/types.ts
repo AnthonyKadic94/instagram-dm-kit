@@ -220,7 +220,7 @@ export const EMAIL_TEXTS = {
   opening: { text: "Hey {first_name}! 👋 Thanks for the comment.\n\nSaw you're after {resource_title} 👀", button_label: "Send it over" },
   permission: {
     type: "newsletter_optin",
-    text: "Oh, and while I've got you...\n\nOnce a month I send out an email with the AI skills and tools worth stealing for your business.\n\nWant me to add you?",
+    text: "Oh, and while I've got you...\n\nOnce a month I send out an email with the AI skills and tools worth stealing for your business. You can unsubscribe at any time.\n\nWant me to add you?",
     yes_label: "✅ Yes, I'm in",
     no_label: "⏭️ Maybe later",
     yes_reply: "You're in! 🙌",

@@ -5,18 +5,19 @@ import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import { useAllWell } from "./health";
 
-/** How to get to a page: the links that are tapped one after the other. `target` is what stays lit there (the first match). */
-type Step = { go: string[]; target: string; title: string; text: string };
+/** How to get to a page: the links that are tapped one after the other. `target` is what stays lit there (the first match). `press` is a button or switch in it that the tour really presses. */
+type Step = { go: string[]; target: string; title: string; text: string; press?: string };
 
 const STEPS: Step[] = [
-  { go: ["/"], target: '[data-tour="activity"]', title: "Your numbers", text: "See how many people commented, how many used your word and how many left their email." },
-  { go: ["/automations"], target: "main [data-shared]", title: "Your automations", text: "Each card is one automation: someone comments your word, and the app sends them your DM." },
-  { go: ["/automations", "/automations/new"], target: "main section.card", title: "Make a new one", text: "Choose the reel, type the word people comment and write your DM. You see right away how it looks on their phone." },
-  { go: ["/automations", "/automations/example"], target: "main section.card", title: "See what it brings", text: "Follow people from the first view to the last step. This example uses made-up numbers." },
-  { go: ["/posts"], target: "main .card", title: "Your posts and reels", text: "A green ring means an automation is on. You can also start a new one from here." },
+  { go: ["/"], target: '[data-tour="activity"]', title: "Your numbers", text: "See how many people commented, how many used your keywords and how many left their email." },
+  { go: ["/automations"], target: "main [data-shared]", title: "Your automations", text: "Each card is one automation flow. You can use it on multiple reels." },
+  { go: ["/automations", "/automations/new"], target: "main section.card", title: "Make a new one", text: "Choose the reel, type the keyword people comment and write your DM." },
+  { go: ["/automations", "/automations/example"], target: "main section.card", title: "See what it brings", text: "Follow people from the first view to the last step." },
+  { go: ["/posts"], target: "main .card", title: "Your posts and reels", text: "A green ring means an automation is on." },
   { go: ["/inbox"], target: "main .card", title: "Your inbox", text: "Read every chat and answer yourself. You can write until 24 hours after someone's last message." },
-  { go: ["/contacts"], target: 'main nav[aria-label="Show"]', title: "Your contacts", text: "Everyone who wrote to you, in one list. Above it, you can download the emails for your newsletter." },
-  { go: ["/settings"], target: '[data-tour="appearance"]', title: "Make it yours", text: "Choose light or dark, and where the menu sits. To see this tour again, press the logo." },
+  { go: ["/contacts"], target: 'main nav[aria-label="Show"]', title: "Your contacts", text: "Everyone who wrote to you, in one list. Show only people who left their email, and download the list for your newsletter." },
+  { go: ["/settings"], target: '[data-tour="updates"]', press: '[data-tour="updates"] [aria-expanded="false"]', title: "New versions", text: "You see here when there is an update. Copy the text you get here and give it to Claude. Claude then updates your app." },
+  { go: ["/settings"], target: '[data-tour="appearance"]', press: '[data-tour="appearance"] .switch', title: "Make it yours", text: "Choose light or dark. Then go through the other settings and set the app up the way you like. Press the logo to see this tour again." },
 ];
 
 type Box = { x: number; y: number; w: number; h: number; r: number };
@@ -64,14 +65,14 @@ export function Tour() {
   }, [path, well]);
 
   if (!on) return null;
-  return <Guide onDone={() => { setOn(false); if (location.pathname !== "/") router.push("/", { transitionTypes: ["swipe-right"] }); }} />;
+  return <Guide onDone={(stay) => { setOn(false); if (!stay && location.pathname !== "/") router.push("/", { transitionTypes: ["swipe-right"] }); }} />;
 }
 
 /**
  * Lies over the real app: a hand (phone) or a cursor (laptop) goes to the real button and presses it, then the page
- * dims except for one thing, and a card explains it. Nothing is changed or saved.
+ * dims except for one thing, and a card explains it. Only the updates card really opens and the theme really changes, in the last two steps.
  */
-function Guide({ onDone }: { onDone: () => void }) {
+function Guide({ onDone }: { /** `stay`: they saw all of it and now look around on the page where it ended. */ onDone: (stay: boolean) => void }) {
   const router = useRouter();
   const [index, setIndex] = useState(0);
   const [shown, setShown] = useState(false); // false: on the way to the next thing
@@ -81,6 +82,8 @@ function Guide({ onDone }: { onDone: () => void }) {
   const [hand] = useState(() => innerWidth < 768 || matchMedia("(pointer: coarse)").matches);
   const [pointer, setPointer] = useState(() => ({ x: innerWidth / 2, y: innerHeight * 0.6 }));
   const [presses, setPresses] = useState(0);
+  const [showing, setShowing] = useState(false); // the pointer is back while the card is open, to press something in it
+  const turned = useRef(new Set<string>()); // each one is pressed only once, also when they go back and forth
   const root = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const run = useRef(0); // goes up with every step; an older one that is still waiting then stops
@@ -167,10 +170,11 @@ function Guide({ onDone }: { onDone: () => void }) {
     };
 
     setShown(false);
+    setShowing(false);
     await wait(260);
     if (stop()) return;
     setIndex(i);
-    const { go: way, target } = STEPS[i];
+    const { go: way, target, press: turn } = STEPS[i];
     if (location.pathname !== way.at(-1)) {
       for (const href of way) {
         if (location.pathname === href) continue;
@@ -214,6 +218,21 @@ function Guide({ onDone }: { onDone: () => void }) {
     if (stop()) return;
     place(target);
     setShown(true);
+    if (!turn || turned.current.has(turn)) return;
+    await wait(1100);
+    const control = first(turn);
+    if (stop() || !control) return;
+    setShowing(true);
+    moveTo(boxOf(control));
+    await wait(700);
+    if (stop()) return;
+    setPresses((n) => n + 1);
+    await wait(200);
+    if (stop()) return;
+    turned.current.add(turn);
+    control.click();
+    await wait(1500);
+    if (!stop()) setShowing(false);
   }, [place, router]);
 
   useEffect(() => {
@@ -234,14 +253,14 @@ function Guide({ onDone }: { onDone: () => void }) {
   }, [shown, index, place]);
 
   const last = index === STEPS.length - 1;
-  const next = () => (last ? onDone() : void go(index + 1));
+  const next = () => (last ? onDone(true) : void go(index + 1));
 
   // The page underneath stays where it is; the keyboard stays in the card.
   useEffect(() => {
     const el = root.current;
     const hold = (e: Event) => e.preventDefault();
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); return onDone(); }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); return onDone(last); }
       if (shown && e.key === "ArrowRight") return next();
       if (shown && e.key === "ArrowLeft" && index) return void go(index - 1);
       const buttons = shown ? [...(card.current?.querySelectorAll("button") ?? [])] : [];
@@ -266,7 +285,7 @@ function Guide({ onDone }: { onDone: () => void }) {
       <div ref={card} inert={!shown} className="tour-card" data-on={shown ? "" : undefined} style={{ left: spot.left, top: spot.top }}>
         {spot.arrow && <span aria-hidden className="tour-arrow" data-side={spot.arrow} style={{ left: spot.at }} />}
         <div aria-live="polite">
-          <p className="num text-[13px] font-medium text-muted">{index + 1} of {STEPS.length}</p>
+          <p className="num text-[13px] font-medium text-muted">Quick tour: step {index + 1} out of {STEPS.length}</p>
           <h2 className="card-title mt-0.5">{step.title}</h2>
           <p className="mt-1 text-[15px] leading-snug text-muted">{step.text}</p>
         </div>
@@ -274,12 +293,12 @@ function Guide({ onDone }: { onDone: () => void }) {
           {STEPS.map((s, i) => <i key={s.title} className={`h-1 flex-1 rounded-full transition-colors duration-300 ${i <= index ? "bg-green" : "bg-fill"}`} />)}
         </div>
         <div className="mt-4 flex items-center gap-2">
-          {!last && <button type="button" className="mr-auto py-2 pr-2 text-[15px] font-medium text-muted" onClick={onDone}>Skip</button>}
+          {!last && <button type="button" className="mr-auto py-2 pr-2 text-[15px] font-medium text-muted" onClick={() => onDone(false)}>Skip</button>}
           {index > 0 && <button type="button" className={`btn ${last ? "mr-auto" : ""}`} onClick={() => void go(index - 1)}>Back</button>}
-          <button type="button" data-next className="btn-primary !px-6" onClick={next}>{last ? "Done" : "Next"}</button>
+          <button type="button" data-next className="btn-primary !px-6" onClick={next}>{last ? "End the tour" : "Next"}</button>
         </div>
       </div>
-      <div aria-hidden className="tour-pointer" data-rest={shown ? "" : undefined} style={{ translate: `${pointer.x}px ${pointer.y}px` }}>
+      <div aria-hidden className="tour-pointer" data-rest={shown && !showing ? "" : undefined} style={{ translate: `${pointer.x}px ${pointer.y}px` }}>
         {presses > 0 && <span key={presses} className="tour-ring" />}
         <span key={`p${presses}`} className={presses ? "tour-press" : ""}>{hand ? <Hand /> : <Cursor />}</span>
       </div>
