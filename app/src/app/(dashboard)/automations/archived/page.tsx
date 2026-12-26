@@ -3,6 +3,7 @@ import { EmptyState } from "@/components/empty-state";
 import { LinkButton } from "@/components/nav";
 import { BinButton, RestoreButton } from "@/components/remove-automation";
 import { archivedIds } from "@/lib/archive";
+import { withTriggers } from "@/lib/triggers";
 import { db } from "@/lib/supabase/admin";
 import type { Automation } from "@/lib/types";
 import { gets, when } from "../describe";
@@ -12,7 +13,7 @@ export const dynamic = "force-dynamic";
 export default async function Archived() {
   await requireOwner();
   const [{ data }, archived] = await Promise.all([db().from("automations").select("*").order("created_at", { ascending: false }), archivedIds()]);
-  const list = ((data || []) as Automation[]).filter((a) => archived.has(a.id));
+  const list = await withTriggers(db(), ((data || []) as Automation[]).filter((a) => archived.has(a.id)));
   return (
     <div className="space-y-4">
       <LinkButton href="/automations" className="card inline-flex h-10 items-center gap-1 !rounded-full pl-2.5 pr-4 text-[15px] font-medium transition active:scale-95">

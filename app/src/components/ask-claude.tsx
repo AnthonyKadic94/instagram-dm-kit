@@ -6,7 +6,7 @@ import { Popup } from "./popup";
 const DOWNLOAD = "https://github.com/AnthonyKadic94/instagram-dm-kit/releases/latest/download/instagram-dm-kit.zip";
 const FIND = `The folder is called instagram-dm-kit and is probably in Documents. If it isn't there, search this computer for it. If you can't find it, ask me before you download ${DOWNLOAD}, and then follow “The folder is gone” in SETUP.md.`;
 const TODO = {
-  update: { title: "How to update", button: "Show me how", ask: "Update my Instagram DM app", then: " Check the new version before you install it: tell me in simple words what changes and if anything looks risky, and wait for my yes." },
+  update: { title: "How to update", button: "Show me how", ask: "Update my Instagram DM app", then: " Only show me the short list of what is new, and ask me once before you install it." },
   database: { title: "How to finish the update", button: "Show me how", ask: "Finish the database update of my Instagram DM app", then: " Make a safety copy first, with: node kit/setup.mjs migrate" },
 };
 

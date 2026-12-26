@@ -18,6 +18,8 @@ import { complete, MISSING, missingSetup, ownerDetails, saveDetails } from "@/li
 import { sendTestEmail, senderReady } from "@/lib/email";
 import { automationSchema, cleanStep, draftStep, flowProblems, mediaIds, withHttps, type Automation, type Step } from "@/lib/types";
 import { archive, unarchive } from "@/lib/archive";
+import { looseOf, saveLoose } from "@/lib/loose";
+import { otherTriggers, saveTriggers, sortTriggers } from "@/lib/triggers";
 import { fileUrl, libraryItem } from "@/lib/library";
 import { attachmentType, textProblem } from "@/lib/library-items";
 import * as ig from "@/lib/instagram";
@@ -55,10 +57,15 @@ export async function logout() {
 export async function saveAutomation(id: string | null, json: string): Promise<{ ok: boolean; error?: string; id?: string }> {
   await requireOwner();
   const input = JSON.parse(json);
+  const isNew = !id;
+  const triggers = sortTriggers([input.trigger_type, ...(Array.isArray(input.also) ? input.also : [])]);
+  if (!triggers) return { ok: false, error: "Choose what starts this automation." };
   // Saving always works, also when it isn't finished. Only something live has to be right.
   const steps = Array.isArray(input.steps) ? input.steps.map((s: Step) => draftStep(cleanStep(s))) : [];
+  const loose = Array.isArray(input.loose) ? input.loose.map((s: Step) => draftStep(cleanStep(s))) : [];
+  if (loose.includes(null) || loose.length > 200) return { ok: false, error: "The messages that aren't connected yet can't be saved. Remove them and try again." };
   if (steps.includes(null)) return { ok: false, error: `Message ${steps.indexOf(null) + 1} can't be saved. Remove it and add it again.` };
-  const parsed = automationSchema.safeParse({ ...input, name: String(input.name ?? "").trim() || "Untitled automation", resource_url: withHttps(input.resource_url), steps: [] });
+  const parsed = automationSchema.safeParse({ ...input, trigger_type: triggers.trigger_type, name: String(input.name ?? "").trim() || "Untitled automation", resource_url: withHttps(input.resource_url), steps: [] });
   if (!parsed.success) return { ok: false, error: parsed.error.issues.map((e) => `${e.path.join(".")}: ${e.message}`).join(" ") };
   const row = { ...parsed.data, steps: steps as Step[], keywords: parsed.data.keywords.map((k) => k.trim()).filter(Boolean), updated_at: new Date().toISOString() };
   if (row.active) {
@@ -79,6 +86,19 @@ export async function saveAutomation(id: string | null, json: string): Promise<{
     const { data, error } = await db().from("automations").insert(row).select("id").single();
     if (error) return { ok: false, error: error.message };
     id = data.id;
+  }
+  const notStarting = await saveTriggers(db(), id!, triggers.also);
+  if (notStarting) {
+    if (isNew) await db().from("automations").delete().eq("id", id!);
+    return { ok: false, error: `Not everything was saved. Try again. ${notStarting}` };
+  }
+  if (Array.isArray(input.loose)) {
+    const problem = await saveLoose(id!, loose as Step[]);
+    if (problem && isNew) { // nothing half saved: the next try would make a second one
+      await db().from("automations").delete().eq("id", id!);
+      return { ok: false, error: problem };
+    }
+    if (problem) return { ok: false, error: `The automation is saved, but the messages that aren't connected yet aren't. ${problem}` };
   }
   revalidatePath("/automations");
   return { ok: true, id: id! };
@@ -124,13 +144,18 @@ export async function duplicateAutomation(id: string) {
   const { data } = await db().from("automations").select("*").eq("id", id).single();
   if (!data) return;
   const { id: _id, created_at: _c, updated_at: _u, ...rest } = data;
-  await db().from("automations").insert({ ...rest, name: `${rest.name} (copy)`, active: false });
+  const { data: copy } = await db().from("automations").insert({ ...rest, name: `${rest.name} (copy)`, active: false }).select("id").single();
+  const loose = copy ? await looseOf(id).catch(() => []) : [];
+  if (loose.length) await saveLoose(copy!.id, loose);
+  const also = copy ? (await otherTriggers(db(), id)).get(id) : undefined;
+  if (also?.length) await saveTriggers(db(), copy!.id, also);
   revalidatePath("/automations");
 }
 
 /** These three return an error text, or null when it worked. The page refreshes itself afterwards, so the card can disappear first. */
 export async function deleteAutomation(id: string): Promise<string | null> {
   await requireOwner();
+  await Promise.all([saveLoose(id, []), saveTriggers(db(), id, [])]);
   const { error } = await db().from("automations").delete().eq("id", id);
   return error?.message ?? null;
 }

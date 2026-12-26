@@ -111,10 +111,14 @@ export const textSize = (t: string, withButton: boolean) => (withButton ? t.leng
 export type Step = z.infer<typeof stepSchema>;
 export type StepType = Step["type"];
 
+/** What can start an automation. A comment comes first: it has the strictest rules, so an automation that also starts with one follows those. */
+export const TRIGGERS = ["comment", "dm_keyword", "story_reply", "ref_link"] as const;
+export type Trigger = (typeof TRIGGERS)[number];
+
 export const automationSchema = z.object({
   name: z.string().min(1),
   active: z.boolean().default(false),
-  trigger_type: z.enum(["comment", "dm_keyword", "story_reply", "ref_link"]).default("comment"),
+  trigger_type: z.enum(TRIGGERS).default("comment"),
   keywords: z.array(z.string()).default([]),
   match_mode: z.enum(["contains", "exact", "any"]).default("contains"),
   // one post id, or several separated by commas (see mediaIds); null = any post; NO_REEL = none chosen yet. The other media_* fields describe the first one.
@@ -146,6 +150,8 @@ export type AutomationInput = z.infer<typeof automationSchema>;
 
 export type Automation = AutomationInput & {
   id: string;
+  /** The other ways it can start (triggers.ts). Missing = not loaded here. */
+  also?: Trigger[];
   created_at: string;
   updated_at: string;
 };
@@ -177,6 +183,9 @@ export type Run = {
   attempts: number;
   data: Record<string, unknown>;
 };
+
+/** Everything that starts it. */
+export const triggersOf = (a: { trigger_type: Trigger; also?: Trigger[] }): Trigger[] => [a.trigger_type, ...(a.also ?? [])];
 
 /** Kept in media_id while no post is chosen. It is no post's id, so a draft can never answer a comment, not even by accident. */
 export const NO_REEL = "none";

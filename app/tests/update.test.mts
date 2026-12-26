@@ -1,32 +1,38 @@
-/* Updates: signature, what the owner changed, the notice in the app, the check before installing, the database steps. */
+/* Updates: what is new, what the owner changed, the notice in the app, the check before installing, the database steps. */
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { changedFiles, online, openBundle, openManifest, ownIcons, sha256 } from "../src/lib/release.mjs";
+import { changedFiles, newsSince, online, openBundle, openManifest, ownIcons, sha256 } from "../src/lib/release.mjs";
 import { hideEnv, privateDir } from "../kit/private.mjs";
 import { migrate, risky } from "../kit/migrate.mjs";
 import { asCopy, forbidden, protectedChanges } from "../kit/repair.mjs";
 import { review } from "../kit/review.mjs";
 import { tables } from "./fake-db";
 
-const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-const pub = publicKey.export({ format: "der", type: "spki" }).toString("base64");
 const b64 = (s: string) => Buffer.from(s).toString("base64");
 const pack = (files: Record<string, string>) => gzipSync(JSON.stringify(Object.fromEntries(Object.entries(files).map(([p, t]) => [p, b64(t)]))));
-const signed = (m: object) => { const payload = JSON.stringify(m); return { payload, signature: sign(null, Buffer.from(payload), privateKey).toString("base64") }; };
 
 // ---- only real versions
 const bundle = pack({ "src/a.ts": "new", "package.json": "{}", "tests/x.ts": "t", "kit/setup.mjs": "k" });
-const manifest = { version: "2027.01.02-0900", sha256: sha256(bundle), database: "db1", note: "Faster inbox.", name: "1.1", important: false };
-assert.equal(openManifest(signed(manifest), pub).note, "Faster inbox.");
-assert.deepEqual([openManifest(signed(manifest), pub).name, openManifest(signed({ ...manifest, name: "<b>" }), pub).name], ["1.1", ""]);
-assert.throws(() => openManifest(signed(manifest)), /isn't signed/, "another key than the one in the app");
-assert.throws(() => openManifest({ ...signed(manifest), payload: JSON.stringify({ ...manifest, version: "2028.01.01-0000" }) }, pub), /isn't signed/);
-assert.throws(() => openManifest({}, pub), /isn't readable/);
-assert.deepEqual([openManifest(signed({ ...manifest, important: true }), pub).important, openManifest(signed({ ...manifest, important: "yes" }), pub).important], [true, false]);
+const point = (title: string) => ({ title, text: `${title} text.` });
+const manifest = { version: "2027.01.02-0900", sha256: sha256(bundle), database: "db1", name: "1.4", important: false, news: [{ name: "1.4", items: [point("Four")] }, { name: "1.35", items: [point("Three")] }, { name: "1.3", items: [point("Old")] }] };
+assert.deepEqual([openManifest(manifest).name, openManifest({ ...manifest, name: "<b>" }).name], ["1.4", ""]);
+for (const bad of [null, {}, { ...manifest, version: "../x" }, { ...manifest, sha256: "no" }]) assert.throws(() => openManifest(bad), /isn't readable/);
+assert.deepEqual([openManifest({ ...manifest, important: true }).important, openManifest({ ...manifest, important: "yes" }).important], [true, false]);
+assert.deepEqual(newsSince(openManifest(manifest), "1.3").map((n) => n.title), ["Four", "Three"], "also what came in a version they skipped; 1.4 is newer than 1.35");
+const odd = openManifest({ ...manifest, news: [{ name: "9.0", items: [{ title: `a\n\nb${"x".repeat(99)}`, text: 5 }, { text: "no title" }, null] }, "x", { name: "bad" }] });
+assert.deepEqual([odd.news.length, odd.news[0].items.length, odd.news[0].items[0].title.length, odd.news[0].items[0].title.slice(0, 3), odd.news[0].items[0].text], [1, 1, 60, "a b", ""], "short plain lines, whatever comes in");
+assert.deepEqual(openManifest({ ...manifest, news: undefined }).news, []);
+// Apps up to 1.46 only know signed versions: a wrong signature is still refused for those.
+const { publicKey, privateKey } = generateKeyPairSync("ed25519"), payload = JSON.stringify(manifest);
+const pub = publicKey.export({ format: "der", type: "spki" }).toString("base64"), old = { payload, signature: sign(null, Buffer.from(payload), privateKey).toString("base64") };
+if (existsSync("kit/version.mjs")) { // only the maker has this file
+  const { openSigned } = await import("../kit/version.mjs" as string);
+  assert.equal(openSigned(old, pub).name, "1.4"); assert.throws(() => openSigned(old), /signature/);
+}
 assert.throws(() => openBundle(pack({ "src/a.ts": "new-host" }), manifest), /damaged/);
 for (const bad of ["../x", "/etc/x", "a/../../x", "a\\b"]) { const b = pack({ [bad]: "x" }); assert.throws(() => openBundle(b, { ...manifest, sha256: sha256(b) }), /isn't readable/); }
 
@@ -46,22 +52,17 @@ assert.deepEqual(changedFiles(dir, withIcons).sort(), ["src/a.ts", "src/mine.ts"
 
 assert.deepEqual(["src/a.ts", "package.json", "vercel.json", "tests/a.ts", "kit/setup.mjs"].filter(online), ["src/a.ts", "package.json"], "vercel.json is different at Vercel, also when nobody changed it");
 
-// ---- the app itself: it looks and tells, and can't install. The key in the app can't be used here, so its check is replaced.
-const crypto = await import("node:crypto");
-const { syncBuiltinESMExports } = await import("node:module");
-const realVerify = crypto.default.verify;
-crypto.default.verify = ((a: null, d: Buffer, _k: unknown, s: Buffer) => realVerify(a, d, publicKey, s)) as typeof crypto.verify;
-syncBuiltinESMExports();
+// ---- the app itself: it looks and tells, and can't install.
 const { saveLater, updateStatus } = await import("../src/lib/update");
 let github = true, current: object = manifest;
 const asked: string[] = [];
-globalThis.fetch = (async (u: string) => { asked.push(String(u)); return github ? Response.json(signed(current)) : new Response("", { status: 503 }); }) as typeof fetch;
+globalThis.fetch = (async (u: string) => { asked.push(String(u)); return github ? Response.json(current) : new Response("", { status: 503 }); }) as typeof fetch;
 
 assert.equal(await updateStatus(), null, "the maker's own copy has no version, so no updates");
 process.env.APP_VERSION = release.version;
 let s = (await updateStatus())!;
-assert.deepEqual([s.available, s.later, s.important, s.databaseBehind, s.latestName], [true, false, false, false, "1.1"]);
-process.env.APP_VERSION_NAME = "1.1"; assert.equal((await updateStatus())!.available, false, "the same number is the same version"); process.env.APP_VERSION_NAME = "";
+assert.deepEqual([s.available, s.later, s.important, s.databaseBehind, s.latestName, s.news.length], [true, false, false, false, "1.4", 3]);
+process.env.APP_VERSION_NAME = "1.3"; assert.equal((await updateStatus())!.news.length, 2); process.env.APP_VERSION_NAME = "1.4"; assert.equal((await updateStatus())!.available, false, "the same number is the same version"); process.env.APP_VERSION_NAME = "";
 await saveLater(manifest.version); assert.equal((await updateStatus())!.later, true);
 current = { ...manifest, version: "2027.01.03-0900", important: true }; s = (await updateStatus())!;
 assert.deepEqual([s.later, s.important], [false, true], "“Not now” only counts for that version");

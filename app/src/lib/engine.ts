@@ -3,11 +3,12 @@ import { db } from "./supabase/admin";
 import * as ig from "./instagram";
 import { fill } from "./variables";
 import { matchesKeyword } from "./keywords";
+import { otherTriggers } from "./triggers";
 import { checkFollow, claimAdvance, loadRun, logMessage, profileIsOld, refreshProfile, settings, track, upsertContact, vars, type Loaded, type WithCustom } from "./engine-data";
 import { sendFollowGate, sendText } from "./engine-send";
 import { extractEmail, matchChoice, MAX_TRIES, saysNo, saysSkip, saysYes } from "./replies";
 import { executeRun } from "./engine-run";
-import { afterChoice, buttonAction, choices, mediaIds, nextNumber, nextStep, pathChoices, pathOf, splits, stepsAfter, type Automation, type Contact, type Run } from "./types";
+import { afterChoice, buttonAction, choices, mediaIds, nextNumber, nextStep, pathChoices, pathOf, splits, stepsAfter, triggersOf, type Automation, type Contact, type Run } from "./types";
 
 /* The engine: what comes in from Instagram, and which conversation it starts or continues.
    engine-run.ts runs the steps, engine-send.ts sends, engine-data.ts reads and writes the database. */
@@ -206,23 +207,29 @@ async function answerMessage(ev: MessagingEvent, contact: Contact, text: string 
 
   // New trigger?
   const ref = ev.referral?.ref || ev.postback?.referral?.ref || ev.message?.referral?.ref;
-  const { data: list } = await db().from("automations").select("*").eq("active", true).neq("trigger_type", "comment");
-  const autos = (list || []) as Automation[];
+  const [{ data: list }, others] = await Promise.all([db().from("automations").select("*").eq("active", true), otherTriggers(db())]);
+  const autos = ((list || []) as Automation[]).map((a) => ({ ...a, also: others.get(a.id) ?? [] }));
   let match: Automation | undefined;
-  if (ref) match = autos.find((a) => a.trigger_type === "ref_link" && a.keywords.map((k) => k.toLowerCase()).includes(ref.toLowerCase()));
-  if (!match && ev.message?.reply_to?.story) match = autos.find((a) => a.trigger_type === "story_reply" && matchesKeyword(text || "", a.keywords, a.match_mode));
-  if (!match && text) match = autos.find((a) => a.trigger_type === "dm_keyword" && matchesKeyword(text, a.keywords, a.match_mode));
+  let how: Automation["trigger_type"] = "dm_keyword";
+  const find = (by: Automation["trigger_type"], fits: (a: Automation) => boolean) => {
+    if (!match && (match = autos.find((a) => triggersOf(a).includes(by) && fits(a)))) how = by;
+  };
+  if (ref) find("ref_link", (a) => a.keywords.some((k) => k.toLowerCase() === ref.toLowerCase()));
+  if (ev.message?.reply_to?.story) find("story_reply", (a) => matchesKeyword(text || "", a.keywords, a.match_mode));
+  if (text) find("dm_keyword", (a) => matchesKeyword(text, a.keywords, a.match_mode));
 
   if (match) {
     // The person already messaged us, so a "tap to continue" opening is not needed: skip it.
     // An opening whose button opens a link is the content itself, so that one is sent.
     const steps = match.steps || [];
     const start = steps[0]?.type === "opening_dm" && buttonAction(steps[0]) === "next" && choices(steps[0]).length === 1 ? 1 : 0;
-    const run = await startRun(match, contact.id, { step_index: start, data: { opened: start === 1 } });
+    // One that also starts with a comment counts who answered: this person did, by writing to us.
+    const opened = start === 1 || match.trigger_type === "comment";
+    const run = await startRun(match, contact.id, { step_index: start, data: { opened } });
     if (!run) return;
-    await track("keyword_matched", { automation_id: match.id, contact_id: contact.id, meta: { text: text?.slice(0, 300), trigger: match.trigger_type, ref } });
+    await track("keyword_matched", { automation_id: match.id, contact_id: contact.id, meta: { text: text?.slice(0, 300), trigger: how, ref } });
     await refreshProfile(contact);
-    if (start === 1) await track("opened", { automation_id: match.id, contact_id: contact.id, run_id: run.id });
+    if (opened) await track("opened", { automation_id: match.id, contact_id: contact.id, run_id: run.id });
     await executeRun(run.id, { run, automation: match, contact });
     return;
   }

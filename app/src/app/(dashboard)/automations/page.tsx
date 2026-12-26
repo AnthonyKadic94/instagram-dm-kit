@@ -12,6 +12,7 @@ import { perAutomation, ran } from "@/lib/stats";
 import { duplicateAutomation, toggleAutomation } from "../actions";
 import { BinButton } from "@/components/remove-automation";
 import { archivedIds } from "@/lib/archive";
+import { otherTriggers } from "@/lib/triggers";
 import { gets, when } from "./describe";
 import { ExampleCard } from "./example/card";
 import { AutomationCard, CARD_GRID } from "./card";
@@ -24,6 +25,7 @@ export const dynamic = "force-dynamic";
 function word(a: Automation) {
   const any = a.match_mode === "any";
   if (!any && !a.keywords.length) return "No keyword yet";
+  if (any && a.also?.length) return "Any text";
   if (any) return a.trigger_type === "comment" ? "Any comment" : a.trigger_type === "ref_link" ? "Your link" : "Any message";
   return `“${a.keywords[0]}”${a.keywords.length > 1 ? ` +${a.keywords.length - 1}` : ""}`;
 }
@@ -31,13 +33,14 @@ const SYMBOL: Record<string, string> = { comment: "∞", dm_keyword: "✉️", s
 
 export default async function Automations() {
   await requireOwner();
-  const [{ data }, stats, media, archived, details, sender] = await Promise.all([
+  const [{ data }, stats, media, archived, details, sender, others] = await Promise.all([
     db().from("automations").select("*").order("created_at", { ascending: false }),
     perAutomation(),
     listMedia(50).catch(() => [] as IgMedia[]), // cached; only for the thumbnails
     archivedIds(),
     ownerDetails(db()),
     senderReady(),
+    otherTriggers(db()),
   ]);
   const missing = (a: Automation) => missingSetup(a.steps, { details: complete(details), sender });
   /** What has to happen before it can be turned on. */
@@ -46,7 +49,7 @@ export default async function Automations() {
     const m = missing(a);
     return m ? { first: MISSING[m].short, href: MISSING[m].href } : {};
   };
-  const all = (data || []) as Automation[];
+  const all = ((data || []) as Automation[]).map((a) => ({ ...a, also: others.get(a.id) }));
   const list = all.filter((a) => !archived.has(a.id));
   const put = all.length - list.length;
   return (

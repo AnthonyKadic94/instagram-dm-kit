@@ -1,21 +1,20 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as Press, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { spring } from "@/components/nav";
 import type { Step, StepType } from "@/lib/types";
 import { Card } from "./flow";
-import { treeOf, type Node } from "./paths";
+import { branchKinds, canGo, liveSteps, looseRoots, treeOf, withBelow, type BranchKind, type Node, type Place } from "./paths";
 import { between, STEP_INFO } from "./steps";
 
 /** Sizes of the drawing, before it is made smaller to fit. */
 const W = 220, H = 94, GAP = 24, EDGE = 14;
 const OPEN = 640, OPEN_MIN = 380; // an open card is as wide as there is room for, between these
+const APART = 70; // between the conversation and a loose branch
 const SMALLEST = 0.66; // smaller than this can't be read: then it scrolls sideways
 
-/** A place on a line where a message can come: before that message, or at the end of the path. */
-export type Place = { path?: string; before?: string };
 type Point = { x: number; y: number };
 /** The card that is open, with the room it needs. */
 type Opened = { id: string; w: number; h: number };
@@ -24,21 +23,35 @@ type Drawing = {
   lines: { id: string; d: string; faint?: boolean }[];
   words: (Point & { id: string; text: string; button?: boolean })[];
   pluses: (Point & { id: string; place: Place })[];
+  /** The names on top of the loose branches. */
+  heads: (Point & { id: string })[];
   height: number;
 };
 
-const widthOf = (nodes: Node[], o?: Opened): number => Math.max(W, ...nodes.map((n) => Math.max(n.step.id === o?.id ? o!.w : 0, n.paths.reduce((sum, p) => sum + widthOf(p.nodes, o) + GAP, -GAP))));
+/** A follow check with two ways: who already follows never sees its card, so that way goes around it. */
+const around = (n: Node) => n.step.type === "follow_gate" && n.paths.length === 2;
+const cardWidth = (n: Node, o?: Opened) => (n.step.id === o?.id ? Math.max(W, o!.w) : W);
+const pathWidths = (n: Node, o?: Opened) => n.paths.map((p) => Math.max(widthOf(p.nodes, o), around(n) && p.path.endsWith(".new") ? cardWidth(n, o) : 0));
+const widthOf = (nodes: Node[], o?: Opened): number => Math.max(W, ...nodes.map((n) => Math.max(cardWidth(n, o), pathWidths(n, o).reduce((sum, w) => sum + w + GAP, -GAP))));
+/** The conversation, with the loose branches at its right. Everything together has its middle at x = 0. */
+function sideBySide(steps: Step[], o?: Opened) {
+  const parts = [undefined, ...looseRoots(steps)].map((path) => { const nodes = treeOf(steps, path); return { path, nodes, w: widthOf(nodes, o) }; });
+  const width = parts.reduce((sum, p) => sum + p.w + APART, -APART);
+  let left = -width / 2;
+  return { width, parts: parts.map((p) => { const x = left + p.w / 2; left += p.w + APART; return { ...p, x }; }) };
+}
 /** First straight down to y1, then a smooth bend to the end. Always the same form, so a line can glide to its new place. */
 const line = (a: Point, y1: number, b: Point) => `M ${a.x} ${a.y} L ${a.x} ${y1} C ${a.x} ${(y1 + b.y) / 2} ${b.x} ${(y1 + b.y) / 2} ${b.x} ${b.y}`;
 
-/** Works out where everything goes: top to bottom, with the paths of a split next to each other. The first message is at x = 0. */
+/** Works out where everything goes: top to bottom, with the paths of a split next to each other. */
 export function draw(steps: Step[], trigger: string, open?: Opened): Drawing {
-  const out: Drawing = { cards: [], lines: [], words: [], pluses: [], height: 0 };
+  const out: Drawing = { cards: [], lines: [], words: [], pluses: [], heads: [], height: 0 };
   /** Draws the messages of one path from this point down. Gives the points where it ends. */
   const run = (nodes: Node[], path: string | undefined, start: Point): Point[] => {
     const x = start.x;
     let ends = [start];
-    nodes.forEach(({ step, paths }, k) => {
+    nodes.forEach((node, k) => {
+      const { step, paths } = node;
       const before = nodes[k - 1];
       const id = step.id!;
       let y = Math.max(...ends.map((e) => e.y));
@@ -52,10 +65,24 @@ export function draw(steps: Step[], trigger: string, open?: Opened): Drawing {
       const meet = before?.paths.length ? from + 56 : from;
       ends.forEach((e, n) => out.lines.push({ id: `${id}-in${n}`, d: line(e, from, { x, y: meet }) }));
       if (before?.paths.length || ends.length === 1) out.lines.push({ id: `${id}-down`, d: line({ x, y: meet }, meet, { x, y }) });
+      const tall = open?.id === id ? open.h : H, widths = pathWidths(node, open);
+      if (around(node)) {
+        // Left: the follow check and what comes once they follow. Right: who already did.
+        const [old, fresh] = paths, begin = x - (widths[0] + GAP + widths[1]) / 2;
+        const l = begin + widths[1] / 2, r = begin + widths[1] + GAP + widths[0] / 2, top = y + 66;
+        out.lines.push({ id: `${fresh.path}-split`, d: line({ x, y }, y, { x: l, y: y + 56 }) }, { id: `${old.path}-split`, d: line({ x, y }, y, { x: r, y: y + 56 }) });
+        out.words.push({ id: `${fresh.path}-word`, x: l, y: top, text: "Doesn’t follow you yet", button: true }, { id: `${old.path}-word`, x: r, y: top, text: "Already follows you", button: true });
+        out.lines.push({ id: `${id}-to`, d: line({ x: l, y: top }, top, { x: l, y: top + 38 }) });
+        out.cards.push({ step, x: l, y: top + 38 });
+        const under = top + 38 + tall;
+        out.lines.push({ id: `${fresh.path}-then`, d: line({ x: l, y: under }, under, { x: l, y: under + 26 }) });
+        out.words.push({ id: `${fresh.path}-once`, x: l, y: under + 26, text: "Once they follow you" });
+        ends = [...run(fresh.nodes, fresh.path, { x: l, y: under + 26 }), ...run(old.nodes, old.path, { x: r, y: top })];
+        return;
+      }
       out.cards.push({ step, x, y });
-      y += open?.id === id ? open.h : H;
+      y += tall;
       if (!paths.length) return void (ends = [{ x, y }]);
-      const widths = paths.map((p) => widthOf(p.nodes, open));
       let left = x - (widths.reduce((a, b) => a + b, 0) + GAP * (paths.length - 1)) / 2;
       ends = paths.flatMap((p, n) => {
         const at = left + widths[n] / 2;
@@ -80,14 +107,26 @@ export function draw(steps: Step[], trigger: string, open?: Opened): Drawing {
     out.height = Math.max(out.height, end.y + 30);
     return [end];
   };
-  run(treeOf(steps), undefined, { x: 0, y: 50 });
+  for (const { path, nodes, x } of sideBySide(steps, open).parts) {
+    if (path) out.heads.push({ id: path, x, y: 26 });
+    run(nodes, path, { x, y: 50 });
+  }
   return out;
 }
 
 const glide = { type: "spring", stiffness: 260, damping: 32 } as const;
 
-/** The conversation as a drawing: cards with smooth lines. A plus on a line adds a message there, a tap on a card opens it right there. */
-export function FlowMap({ steps, trigger, start, problem, addable, onAdd, opened, onOpen, body, onSteps, onRemove }: {
+const HOLD = 320, SNAP = 110; // how long to hold a card before it moves (ms), and how close it has to be to a plus (px)
+const PLUS = "grid h-8 w-8 cursor-pointer place-items-center rounded-full shadow-[0_2px_10px_rgba(20,21,23,0.16)] ring-1 transition";
+const samePlace = (a: Place | null | undefined, b: Place) => !!a && a.path === b.path && a.before === b.before;
+type Dragged = { ids: Set<string>; x: number; y: number; to: Place | null };
+
+/**
+ * The conversation as a drawing: cards with smooth lines. A plus on a line adds a message or a branch there, a tap on a card opens it
+ * right there. Cards can be chosen (Select, or Shift-click) to copy, remove or move them; holding a card drags it to a plus.
+ */
+export function FlowMap({ steps, trigger, start, problem, addable, onAdd, onBranch, onMove, onCopy, onDelete, onUndo, opened, onOpen, body, onSteps, onRemove }: {
+  /** The conversation, and after it the loose branches (see paths.ts). */
   steps: Step[];
   trigger: string;
   /** What starts it, for the top of the drawing. */
@@ -96,6 +135,13 @@ export function FlowMap({ steps, trigger, start, problem, addable, onAdd, opened
   /** Which kinds of message can come at this place. */
   addable: (at: Place) => StepType[];
   onAdd: (t: StepType, at: Place) => void;
+  onBranch: (kind: BranchKind, at: Place) => void;
+  onMove: (ids: Set<string>, to: Place) => void;
+  /** Makes a loose copy and gives the ids of its messages. */
+  onCopy: (ids: Set<string>) => Set<string>;
+  onDelete: (ids: Set<string>) => void;
+  /** Takes back the last copy, move or removal. Missing when there is nothing to take back. */
+  onUndo?: () => void;
   /** The one card that is open. */
   opened: string | null;
   onOpen: (id: string | null) => void;
@@ -104,7 +150,6 @@ export function FlowMap({ steps, trigger, start, problem, addable, onAdd, opened
   onSteps: (steps: Step[]) => void;
   onRemove: (i: number) => void;
 }) {
-  const tree = treeOf(steps);
   const box = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState(0);
   useLayoutEffect(() => {
@@ -117,16 +162,17 @@ export function FlowMap({ steps, trigger, start, problem, addable, onAdd, opened
     return () => watch.disconnect();
   }, []);
   // Opening a card doesn't change the size of the rest.
-  const scale = room ? Math.min(1, Math.max(SMALLEST, room / (widthOf(tree) + 2 * EDGE))) : 1;
+  const plain = sideBySide(steps).width;
+  const scale = room ? Math.min(1, Math.max(SMALLEST, room / (plain + 2 * EDGE))) : 1;
   const [tall, setTall] = useState(H);
   // The open card has its normal size, also when the drawing is made smaller. Its neighbours stay in view if that leaves enough room.
   const id = opened && steps.some((s) => s.id === opened) ? opened : null;
   const space = room / scale - 2 * EDGE, widest = Math.min(OPEN / scale, space);
-  const over = id ? Math.max(0, widthOf(tree, { id, w: widest, h: 0 }) - space) : 0;
+  const over = id ? Math.max(0, sideBySide(steps, { id, w: widest, h: 0 }).width - space) : 0;
   const open = id && room ? { id, w: Math.max(widest - over, Math.min(OPEN_MIN / scale, space), W), h: tall / scale } : undefined;
-  const { cards, lines, words, pluses, height } = draw(steps, trigger, open);
-  const width = widthOf(tree, open) + 2 * EDGE;
-  // Wider than the screen: begin in the middle, where the first message is.
+  const { cards, lines, words, pluses, heads, height } = draw(steps, trigger, open);
+  const width = sideBySide(steps, open).width + 2 * EDGE;
+  // Wider than the screen: begin in the middle.
   useLayoutEffect(() => {
     const el = box.current;
     if (el) el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2;
@@ -139,25 +185,150 @@ export function FlowMap({ steps, trigger, start, problem, addable, onAdd, opened
   }, [id, openX]);
   const [adding, setAdding] = useState<{ place: Place; button: HTMLElement } | null>(null);
 
+  /* ---- choosing several cards */
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const chosen = new Set([...picked].filter((x) => steps.some((s) => s.id === x))); // one can be gone by now
+  const stop = useCallback(() => { setSelecting(false); setPicked(new Set()); }, []);
+  /** A card always takes along what is below its buttons, so choosing one chooses those too. */
+  const toggle = (card: string) => {
+    onOpen(null);
+    setAdding(null);
+    setSelecting(true);
+    const now = new Set(chosen);
+    if (now.has(card)) {
+      now.delete(card);
+      for (const other of chosen) if (withBelow(steps, new Set([other])).includes(card)) now.delete(other);
+    } else for (const x of withBelow(steps, new Set([card]))) now.add(x);
+    setPicked(now);
+  };
+  useEffect(() => {
+    if (!selecting) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") stop(); };
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [selecting, stop]);
+  const move = (ids: Set<string>, to: Place) => { onMove(ids, to); stop(); };
+
+  /* ---- holding a card and dragging it to a plus */
+  const [drag, setDrag] = useState<Dragged | null>(null);
+  const dragging = useRef<Dragged | null>(null);
+  const handled = useRef(false); // the click that comes after letting go doesn't open the card
+  const targets = useRef<Map<string, { el: HTMLElement; place: Place }>>(new Map());
+  const letGo = useRef<(() => void) | null>(null);
+  useEffect(() => () => letGo.current?.(), []);
+  // Once a card is picked up, the finger moves the card and not the page.
+  useEffect(() => {
+    const el = box.current!;
+    const hold = (e: TouchEvent) => { if (dragging.current) e.preventDefault(); };
+    el.addEventListener("touchmove", hold, { passive: false });
+    return () => el.removeEventListener("touchmove", hold);
+  }, []);
+  const press = (e: Press, card: string) => {
+    handled.current = false;
+    if (e.button || !e.isPrimary || e.shiftKey || e.metaKey || e.ctrlKey) return;
+    letGo.current?.();
+    const from = { x: e.clientX, y: e.clientY }, own = e.pointerId;
+    const ids = chosen.has(card) ? chosen : new Set(withBelow(steps, new Set([card])));
+    let frame = 0;
+    const show = (d: Dragged | null) => { dragging.current = d; setDrag(d); };
+    const at = (x: number, y: number) => {
+      let to: Place | null = null, best = SNAP;
+      for (const { el, place } of targets.current.values()) {
+        if (!el.isConnected || !canGo(steps, ids, place)) continue;
+        const r = el.getBoundingClientRect(), far = Math.hypot(r.left + r.width / 2 - x, r.top + r.height / 2 - y);
+        if (far < best) { best = far; to = place; }
+      }
+      show({ ids, x, y, to });
+    };
+    // Near an edge the page (or the drawing) moves along, so every place can be reached.
+    const along = () => {
+      const d = dragging.current, el = box.current;
+      if (!d || !el) return;
+      const r = el.getBoundingClientRect(), push = (p: number, a: number, b: number) => (p < a + 70 ? -Math.min(14, (a + 70 - p) / 4) : p > b - 70 ? Math.min(14, (p - b + 70) / 4) : 0);
+      const dy = push(d.y, 0, innerHeight - 60), dx = push(d.x, Math.max(0, r.left), Math.min(innerWidth, r.right));
+      const was = [scrollY, el.scrollLeft];
+      if (dy) window.scrollBy({ top: dy, behavior: "instant" });
+      if (dx) el.scrollLeft += dx;
+      if (was[0] !== scrollY || was[1] !== el.scrollLeft) at(d.x, d.y);
+      frame = requestAnimationFrame(along);
+    };
+    const timer = setTimeout(() => {
+      handled.current = true;
+      onOpen(null);
+      setAdding(null);
+      navigator.vibrate?.(12);
+      at(from.x, from.y);
+      frame = requestAnimationFrame(along);
+    }, HOLD);
+    const moved = (ev: PointerEvent) => {
+      if (ev.pointerId !== own) return;
+      if (dragging.current) at(ev.clientX, ev.clientY);
+      else if (Math.hypot(ev.clientX - from.x, ev.clientY - from.y) > 8) end(); // scrolling, not holding
+    };
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== own) return;
+      const d = dragging.current;
+      end();
+      if (d?.to) move(d.ids, d.to);
+    };
+    const esc = (ev: KeyboardEvent) => { if (ev.key === "Escape") end(); };
+    function end() {
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      window.removeEventListener("pointermove", moved);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", end);
+      window.removeEventListener("keydown", esc);
+      letGo.current = null;
+      if (dragging.current) show(null);
+    }
+    letGo.current = end;
+    window.addEventListener("pointermove", moved);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", end);
+    window.addEventListener("keydown", esc);
+  };
+
+  const live = liveSteps(steps).length;
+  const target = (key: string, place: Place) => (el: HTMLElement | null) => { if (el) targets.current.set(key, { el, place }); else targets.current.delete(key); };
+  const carried = drag && steps.filter((s) => drag.ids.has(s.id!));
+
   return (
+    <div className="space-y-3">
+    <div className="flex min-h-9 flex-wrap items-center gap-2 px-1">
+      {selecting ? (
+        <>
+          <span role="status" className="mr-1 text-[14px] font-medium">{chosen.size ? `${chosen.size} selected` : "Tap the cards you want"}</span>
+          <button type="button" className="btn btn-sm" disabled={!chosen.size} onClick={() => setPicked(onCopy(chosen))}>Duplicate</button>
+          <button type="button" className="btn-danger btn-sm" disabled={!chosen.size} onClick={() => { onDelete(chosen); stop(); }}>Remove</button>
+          <button type="button" className="btn btn-sm" onClick={stop}>Done</button>
+        </>
+      ) : (
+        <button type="button" className="btn btn-sm" disabled={!steps.length} onClick={() => { onOpen(null); setSelecting(true); }}>Select</button>
+      )}
+      {onUndo && <button type="button" className="btn btn-sm" onClick={() => { stop(); onUndo(); }}>Undo</button>}
+      {selecting && chosen.size > 0 && <span className="basis-full text-[13px] text-muted">Hold and drag them to a +, or tap a + to put them there.</span>}
+    </div>
     <div ref={box} data-testid="flow-map" className="overflow-x-auto overflow-y-hidden overscroll-x-contain rounded-[28px] bg-tint/30 py-5 ring-1 ring-ink/5" onScroll={() => setAdding(null)}>
       <motion.div className="relative mx-auto overflow-hidden" style={{ width: width * scale }} initial={false} animate={{ height: height * scale }} transition={glide}>
         <div className="absolute left-1/2 top-0" style={{ transform: `scale(${scale})`, transformOrigin: "0 0" }}>
           <svg aria-hidden width="1" height="1" className="absolute left-0 top-0 overflow-visible text-ink" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
             {lines.map((l) => <motion.path key={l.id} initial={{ d: l.d, opacity: 0 }} animate={{ d: l.d, opacity: l.faint ? 0.16 : 0.32 }} transition={glide} strokeDasharray={l.faint ? "2 7" : undefined} />)}
           </svg>
-          <Spot x={0} y={26}><span className="block max-w-[260px] truncate rounded-full bg-ink px-4 py-2 text-[13px] font-semibold text-on-ink">{start}</span></Spot>
+          <Spot x={sideBySide(steps, open).parts[0].x} y={26}><span className="block max-w-[260px] truncate rounded-full bg-ink px-4 py-2 text-[13px] font-semibold text-on-ink">{start}</span></Spot>
+          {heads.map((h) => <Spot key={h.id} x={h.x} y={h.y}><span title="Nobody gets these messages yet. Drag them to a + in the conversation." className="block rounded-full border border-dashed border-ink/35 bg-solid px-4 py-2 text-[13px] font-semibold text-muted">Not connected yet</span></Spot>)}
           {words.map((w) => (
             <Spot key={w.id} x={w.x} y={w.y}>
               <span title={w.text} className={`block truncate rounded-full bg-solid px-3 py-1 text-[12px] ${w.button ? "font-semibold ring-1 ring-ink/15" : "font-medium text-muted"}`} style={{ maxWidth: W }}>{w.text}</span>
             </Spot>
           ))}
           {cards.map(({ step, x, y }) => {
-            const i = steps.indexOf(step), wrong = problem(i), own = open?.id === step.id ? open : null;
-            const text = "text" in step ? step.text : step.type === "tag" ? step.tag : `${step.seconds} second${step.seconds === 1 ? "" : "s"}`;
+            const i = steps.indexOf(step), wrong = problem(i), own = open?.id === step.id ? open : null, on = chosen.has(step.id!);
+            const ring = on ? "ring-[3px] ring-ink" : wrong && !own ? "ring-2 ring-orange/60" : "";
             return (
               <Spot key={step.id} x={x} y={y} top>
-                <motion.div className={`card relative !rounded-[22px] ${own ? "" : "transition-[scale] hover:scale-[1.02] active:scale-[0.98]"} ${wrong && !own ? "ring-2 ring-orange/60" : ""}`} style={{ overflow: "hidden" }} initial={false} animate={{ width: own ? own.w : W, height: own ? own.h : H }} transition={glide}>
+                <motion.div className={`card relative !rounded-[22px] ${own ? "" : "transition-[scale,opacity] hover:scale-[1.02] active:scale-[0.98]"} ${ring} ${drag?.ids.has(step.id!) ? "opacity-30" : ""}`} style={{ overflow: "hidden" }} initial={false} animate={{ width: own ? own.w : W, height: own ? own.h : H }} transition={glide}>
                 <AnimatePresence initial={false}>
                 {own ? (
                   <motion.div key="open" className="absolute left-1/2 top-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
@@ -166,12 +337,11 @@ export function FlowMap({ steps, trigger, start, problem, addable, onAdd, opened
                     </Fields>
                   </motion.div>
                 ) : (
-                <motion.button key="closed" type="button" aria-expanded={false} data-map-card={step.id} onClick={() => onOpen(step.id!)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }} style={{ width: W, height: H, x: "-50%" }} className="absolute left-1/2 top-0 flex cursor-pointer flex-col gap-1.5 p-3 text-left">
-                  <span className="flex w-full items-center gap-2 text-[14px] font-semibold leading-tight">
-                    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-fill text-[14px]">{STEP_INFO[step.type].icon}</span>
-                    <span className="min-w-0 truncate"><span className="mr-1 text-muted">{i + 1}.</span>{STEP_INFO[step.type].label}</span>
-                  </span>
-                  <span className={`line-clamp-2 w-full text-[12.5px] leading-[17px] [overflow-wrap:anywhere] ${wrong ? "font-medium text-orange" : "text-muted"}`}>{wrong || text.replace(/\s+/g, " ").trim() || "No text yet"}</span>
+                <motion.button key="closed" type="button" aria-expanded={selecting ? undefined : false} aria-pressed={selecting ? on : undefined} data-map-card={step.id}
+                  onPointerDown={(e) => press(e, step.id!)} onContextMenu={(e) => { if (dragging.current || matchMedia("(pointer: coarse)").matches) e.preventDefault(); }}
+                  onClick={(e) => { if (handled.current) return void (handled.current = false); if (selecting || e.shiftKey || e.metaKey) toggle(step.id!); else onOpen(step.id!); }}
+                  initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }} style={{ width: W, height: H, x: "-50%", WebkitTouchCallout: "none" }} className="absolute left-1/2 top-0 flex cursor-pointer select-none flex-col gap-1.5 p-3 text-left">
+                  <Closed step={step} number={i < live ? i + 1 : undefined} wrong={wrong} />
                 </motion.button>
                 )}
                 </AnimatePresence>
@@ -179,17 +349,45 @@ export function FlowMap({ steps, trigger, start, problem, addable, onAdd, opened
               </Spot>
             );
           })}
-          {pluses.map((p) => addable(p.place).length > 0 && (
-            <Spot key={p.id} x={p.x} y={p.y}>
-              <button type="button" aria-label="Add a message here" title="Add a message here" aria-haspopup="menu" onClick={(e) => setAdding({ place: p.place, button: e.currentTarget })} className={`grid h-8 w-8 cursor-pointer place-items-center rounded-full bg-solid text-ink shadow-[0_2px_10px_rgba(20,21,23,0.16)] ring-1 ring-ink/15 transition hover:scale-110 active:scale-90 ${adding?.place.path === p.place.path && adding?.place.before === p.place.before ? "!bg-ink !text-on-ink" : ""}`}>
-                <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
-              </button>
-            </Spot>
-          ))}
+          {pluses.map((p) => {
+            const moving = drag?.ids ?? (selecting && chosen.size ? chosen : null);
+            const fits = moving ? canGo(steps, moving, p.place) : !selecting;
+            const active = samePlace(drag?.to, p.place), name = moving ? "Put the selected messages here" : "Add a message or branch here";
+            return fits && (moving || addable(p.place).length > 0) && (
+              <Spot key={p.id} x={p.x} y={p.y}>
+                <button ref={target(p.id, p.place)} type="button" aria-label={name} title={name} aria-haspopup={moving ? undefined : "menu"} onClick={(e) => (moving ? move(moving, p.place) : setAdding({ place: p.place, button: e.currentTarget }))} className={`${PLUS} ${active ? "scale-150 bg-green text-ink ring-green" : samePlace(adding?.place, p.place) ? "bg-ink text-on-ink ring-ink" : `bg-solid text-ink hover:scale-110 active:scale-90 ${moving ? "ring-2 ring-green" : "ring-ink/15"}`}`}>
+                  <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
+                </button>
+              </Spot>
+            );
+          })}
         </div>
       </motion.div>
-      {adding && <AddMenu button={adding.button} types={addable(adding.place)} onClose={() => setAdding(null)} onPick={(t) => { setAdding(null); onAdd(t, adding.place); }} />}
+      {adding && <AddMenu button={adding.button} types={addable(adding.place)} branches={branchKinds(steps, adding.place)} onClose={() => setAdding(null)} onPick={(t) => { setAdding(null); onAdd(t, adding.place); }} onBranch={(kind) => { setAdding(null); onBranch(kind, adding.place); }} />}
+      {drag && carried?.[0] && createPortal(
+        <div aria-hidden className="pointer-events-none fixed left-0 top-0 z-50" style={{ transform: `translate(${drag.x}px, ${drag.y}px) translate(-50%, 26px) rotate(-2deg)` }}>
+          {carried.length > 1 && <span className="card absolute inset-0 translate-x-2 translate-y-2 !rounded-[22px]" />}
+          <div className="card relative flex flex-col gap-1.5 !rounded-[22px] p-3 shadow-[0_18px_50px_rgba(0,0,0,0.28)]" style={{ width: W, height: H }}><Closed step={carried[0]} /></div>
+          {carried.length > 1 && <span className="absolute -right-2 -top-2 grid h-7 min-w-7 place-items-center rounded-full bg-ink px-2 text-[13px] font-semibold text-on-ink">{carried.length}</span>}
+        </div>,
+        document.body,
+      )}
     </div>
+    </div>
+  );
+}
+
+/** What a closed card shows: the kind of message and how it begins. */
+function Closed({ step, number, wrong }: { step: Step; number?: number; wrong?: string }) {
+  const text = "text" in step ? step.text : step.type === "tag" ? step.tag : `${step.seconds} second${step.seconds === 1 ? "" : "s"}`;
+  return (
+    <>
+      <span className="flex w-full items-center gap-2 text-[14px] font-semibold leading-tight">
+        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-fill text-[14px]">{STEP_INFO[step.type].icon}</span>
+        <span className="min-w-0 truncate">{number && <span className="mr-1 text-muted">{number}.</span>}{STEP_INFO[step.type].label}</span>
+      </span>
+      <span className={`line-clamp-2 w-full text-[12.5px] leading-[17px] [overflow-wrap:anywhere] ${wrong ? "font-medium text-orange" : "text-muted"}`}>{wrong || text.replace(/\s+/g, " ").trim() || "No text yet"}</span>
+    </>
   );
 }
 
@@ -213,8 +411,11 @@ function Spot({ x, y, top, children }: Point & { top?: boolean; children: ReactN
   return <motion.div className="absolute left-0 top-0" initial={{ x, y, opacity: 0 }} animate={{ x, y, opacity: 1 }} transition={glide}><div className={`w-max -translate-x-1/2 ${top ? "" : "-translate-y-1/2"}`}>{children}</div></motion.div>;
 }
 
+const BRANCHES: Record<BranchKind, string> = { follow: "👀 If they follow you or not", button: "👆 Which button they tap", email: "📬 Yes or no to your emails" };
+
 /** The kinds of message, next to the plus that was tapped. On top of the page, so the drawing can't cut it off. */
-function AddMenu({ button, types, onPick, onClose }: { button: HTMLElement; types: StepType[]; onPick: (t: StepType) => void; onClose: () => void }) {
+function AddMenu({ button, types, branches, onPick, onBranch, onClose }: { button: HTMLElement; types: StepType[]; branches: BranchKind[]; onPick: (t: StepType) => void; onBranch: (kind: BranchKind) => void; onClose: () => void }) {
+  const [split, setSplit] = useState(false); // "Add branch" was tapped: now by what
   const menu = useRef<HTMLDivElement>(null);
   const [style, setStyle] = useState<CSSProperties>({ visibility: "hidden", top: 0, left: 0 });
   useLayoutEffect(() => {
@@ -222,7 +423,7 @@ function AddMenu({ button, types, onPick, onClose }: { button: HTMLElement; type
     const left = Math.min(innerWidth - own.offsetWidth - 12, Math.max(12, at.left + at.width / 2 - own.offsetWidth / 2));
     const below = at.bottom + 10 + own.offsetHeight + 100 < innerHeight || at.top < own.offsetHeight + 20; // 100 = the save bar
     setStyle({ left: left + scrollX, top: scrollY + (below ? at.bottom + 10 : at.top - 10 - own.offsetHeight) });
-  }, [button]);
+  }, [button, split]);
   useEffect(() => {
     menu.current?.querySelector("button")?.focus({ preventScroll: true });
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { onClose(); button.focus({ preventScroll: true }); } };
@@ -230,10 +431,20 @@ function AddMenu({ button, types, onPick, onClose }: { button: HTMLElement; type
     window.addEventListener("keydown", esc);
     window.addEventListener("pointerdown", away);
     return () => { window.removeEventListener("keydown", esc); window.removeEventListener("pointerdown", away); };
-  }, [button, onClose]);
+  }, [button, onClose, split]);
   return createPortal(
     <motion.div ref={menu} role="menu" aria-label="Add a message here" style={style} initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} transition={spring} className="absolute z-40 flex w-[300px] flex-wrap justify-center gap-2 rounded-[24px] bg-solid p-4 shadow-[0_18px_60px_rgba(0,0,0,0.3)] ring-1 ring-ink/10">
-      {types.map((t) => <button key={t} type="button" role="menuitem" title={STEP_INFO[t].help} className="btn btn-sm" onClick={() => onPick(t)}>{STEP_INFO[t].icon} {STEP_INFO[t].label}</button>)}
+      {split ? (
+        <>
+          <b className="basis-full text-center text-[14px] font-semibold">What decides the branch?</b>
+          {branches.map((k) => <button key={k} type="button" role="menuitem" className="btn basis-full" onClick={() => onBranch(k)}>{BRANCHES[k]}</button>)}
+        </>
+      ) : (
+        <>
+          {branches.length > 0 && <button type="button" role="menuitem" className="btn-primary basis-full" onClick={() => setSplit(true)}>Add branch</button>}
+          {types.map((t) => <button key={t} type="button" role="menuitem" title={STEP_INFO[t].help} className="btn btn-sm" onClick={() => onPick(t)}>{STEP_INFO[t].icon} {STEP_INFO[t].label}</button>)}
+        </>
+      )}
     </motion.div>,
     document.body,
   );

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useTransition, type ReactNode } from "reac
 import { flushSync } from "react-dom";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { buttonAction, choices, directSteps, EMAIL_TEXTS, firstDm, flowProblems, hasLink, mediaIds, missingPermission, needsReel, nextStep, NO_REEL, opensWithLink, pathOf, REEL_FIRST, splits, stepsAfter, type Automation, type Step, type StepType } from "@/lib/types";
+import { buttonAction, choices, directSteps, EMAIL_TEXTS, firstDm, flowProblems, hasLink, mediaIds, missingPermission, needsReel, nextStep, NO_REEL, opensWithLink, pathOf, REEL_FIRST, splits, stepsAfter, triggersOf, type Automation, type Step, type StepType, type Trigger } from "@/lib/types";
 import { MISSING, missingSetup } from "@/lib/details";
 import type { IgMedia } from "@/lib/instagram";
 import type { LibraryEntry } from "@/lib/library-items";
@@ -23,24 +23,32 @@ import { ChatPreview } from "./chat-preview";
 import { VIEW_BUTTON } from "./view-button";
 import { FILL_AREA, Variables, type Variable } from "./variables";
 import { useEdits, useUnsavedGuard } from "./unsaved-guard";
+import { addWords, KeywordBox } from "./keyword-box";
 import { ReplyPills, withDraft } from "./reply-pills";
+import { sortTriggers } from "@/lib/triggers";
 import { StepFields } from "./step-fields";
 import { FLOW_COOKIE } from "@/lib/small-menu";
 import { Flow } from "./flow";
-import { FlowMap, type Place } from "./flow-map";
-import { append, below, insert, lost, removeButton, sameLine, splitAnswers, tidy, without } from "./paths";
+import { FlowMap } from "./flow-map";
+import { addBranch, append, below, duplicate, insert, liveSteps, looseRoots, looseSteps, lost, moveTo, removeButton, rootOf, sameLine, splitAnswers, tidy, together, without, type Place } from "./paths";
 import { buttonTooLong, deliveryOf, EMAIL_STEPS, lateFollowCheck, newStep, STEP_INFO, withFollowCheck, type Delivery } from "./steps";
 
-export default function Editor({ initial, media, mediaError, ready, library, results, visual: startVisual }: { initial: Automation; media: IgMedia[]; mediaError: string | null; /** What is filled in under Settings. */ ready: { details: boolean; sender: boolean }; library: LibraryEntry[]; /** Null while it is new. */ results: ReactNode; /** How part 3 was shown last time on this device. */ visual: boolean }) {
-  const [begun] = useState<Automation>(() => ({ ...initial, steps: tidy(initial.steps) })); // every message gets its id
+export default function Editor({ initial, loose: startLoose, media, mediaError, ready, library, results, visual: startVisual }: { initial: Automation; /** Messages in the drawing that aren't connected yet. */ loose: Step[]; media: IgMedia[]; mediaError: string | null; /** What is filled in under Settings. */ ready: { details: boolean; sender: boolean }; library: LibraryEntry[]; /** Null while it is new. */ results: ReactNode; /** How part 3 was shown last time on this device. */ visual: boolean }) {
+  const [every] = useState(() => together(initial.steps, startLoose)); // every message gets its id
+  const [begun] = useState<Automation>(() => ({ ...initial, steps: liveSteps(every) }));
   const [a, setA] = useState(begun);
+  const [loose, setLoose] = useState(() => looseSteps(every));
+  /** The conversation and the loose branches in one list: a.steps comes first, so the places in it are the same. */
+  const all = [...a.steps, ...loose];
   // A saved automation opens as an overview; tap a card to change it.
   const [opened, setOpened] = useState<Set<string>>(() => new Set(initial.id ? [] : begun.steps.map((s) => s.id!)));
   /** A change that would also take away the messages below a button: that is asked first. */
   const [askLost, setAskLost] = useState<{ steps: Step[]; count: number } | null>(null);
   const [visual, setVisual] = useState(startVisual); // part 3 as a drawing instead of cards below each other
   const [editing, setEditing] = useState<string | null>(null); // the message that is open in the drawing
-  const [keywords, setKeywords] = useState(initial.keywords.join(", "));
+  const [words, setWords] = useState(initial.keywords);
+  const [wordDraft, setWordDraft] = useState("");
+  const keywords = addWords(words, wordDraft); // a typed but not yet added word counts too
   const [error, setError] = useState<string | null>(null);
   const { saved, changed, begin } = useEdits();
   const [tellConsent, setTellConsent] = useState(false); // pop-up about consent, when they start asking for emails
@@ -63,8 +71,8 @@ export default function Editor({ initial, media, mediaError, ready, library, res
   const parked = useRef<{ /** The steps before and after the last switch: switching straight back restores them exactly. */ before?: Step[]; after?: string; email: Step[]; deliver?: Step; opening?: Step; openingWasLink: boolean }>({ email: [], openingWasLink: false });
   const [pending, start] = useTransition();
   // "Discard changes" goes back to what was saved last; "Undo" brings the edits back.
-  type Edits = { a: Automation; keywords: string; replyDraft: string; delivery: Delivery };
-  const [lastSaved, setLastSaved] = useState<Edits>({ a: begun, keywords: initial.keywords.join(", "), replyDraft: "", delivery: deliveryOf(initial.steps) });
+  type Edits = { a: Automation; loose: Step[]; words: string[]; wordDraft: string; replyDraft: string; delivery: Delivery };
+  const [lastSaved, setLastSaved] = useState<Edits>({ a: begun, loose: looseSteps(every), words: initial.keywords, wordDraft: "", replyDraft: "", delivery: deliveryOf(initial.steps) });
   const [discarded, setDiscarded] = useState<Edits | null>(null);
   useEffect(() => {
     if (!discarded) return;
@@ -77,41 +85,44 @@ export default function Editor({ initial, media, mediaError, ready, library, res
     setA((p) => ({ ...p, [k]: v }));
     changed();
   };
+  const setAll = (steps: Step[]) => { set("steps", liveSteps(steps)); setLoose(looseSteps(steps)); };
   const putSteps = (steps: Step[]) => {
-    const fresh = steps.filter((s) => !a.steps.some((x) => x.id === s.id));
+    const fresh = steps.filter((s) => !all.some((x) => x.id === s.id));
     if (fresh.length === 1) { // a new message opens at once
       setOpened((o) => new Set(o).add(fresh[0].id!));
       if (visual) setEditing(fresh[0].id!);
     }
-    set("steps", steps);
+    setAll(steps);
   };
   /** Puts every message in its place first; asks when some would get lost. */
-  const setSteps = (all: Step[], steps = tidy(all)) => {
-    const count = lost(all, steps);
+  const setSteps = (list: Step[], steps = tidy(list)) => {
+    const count = lost(list, steps);
     if (count) setAskLost({ steps, count });
     else putSteps(steps);
   };
-  const setStep = (i: number, patch: Partial<Step>) => setSteps("split" in patch && patch.split ? splitAnswers(a.steps, i) : a.steps.map((s, j) => (j === i ? ({ ...s, ...patch } as Step) : s)));
+  const setStep = (i: number, patch: Partial<Step>) => setSteps("split" in patch && patch.split ? splitAnswers(all, i) : all.map((s, j) => (j === i ? ({ ...s, ...patch } as Step) : s)));
   const remove = async (i: number, el: HTMLElement | null) => {
-    const steps = without(a.steps, i);
-    const count = below(a.steps, i);
+    const steps = without(all, i);
+    const count = below(all, i);
     if (count) return setAskLost({ steps, count });
     const undo = await foldAway(el);
     // The next message can take over this element, so the fold ends in the same moment it is removed.
-    flushSync(() => setA((p) => ({ ...p, steps })));
+    flushSync(() => { setA((p) => ({ ...p, steps: liveSteps(steps) })); setLoose(looseSteps(steps)); });
     undo();
     changed();
   };
 
   const show = (e: Edits) => {
     setA(e.a);
-    setKeywords(e.keywords);
+    setLoose(e.loose);
+    setWords(e.words);
+    setWordDraft(e.wordDraft);
     setReplyDraft(e.replyDraft);
     setDelivery(e.delivery);
     setError(null);
   };
   function discard() {
-    setDiscarded({ a, keywords, replyDraft, delivery });
+    setDiscarded({ a, loose, words, wordDraft, replyDraft, delivery });
     show(lastSaved);
     begin()();
   }
@@ -130,7 +141,7 @@ export default function Editor({ initial, media, mediaError, ready, library, res
       parked.current = { ...parked.current, before, after: JSON.stringify(back) };
       if (to === "email") setTellConsent(true);
       setDelivery(to);
-      return set("steps", back);
+      return setAll(together(back, loose));
     }
     // Who said no goes on without the email question, so those messages stay.
     const question = before.find((s) => s.type === "newsletter_optin" && s.split);
@@ -176,12 +187,12 @@ export default function Editor({ initial, media, mediaError, ready, library, res
     p.before = before;
     p.after = JSON.stringify(steps);
     setDelivery(to);
-    set("steps", steps);
+    setAll(together(steps, loose));
   }
 
   const draft = needsReel(a);
   const missing = missingSetup(a.steps, ready);
-  const problems = flowProblems({ ...a, keywords: keywords.split(",") });
+  const problems = flowProblems({ ...a, keywords });
   const wrong = problems[0] && (problems[0].step === null ? problems[0].message : `Finish message ${problems[0].step + 1} first`);
   const first = draft ? REEL_FIRST : missing ? MISSING[missing].short : wrong || null; // what has to happen before it can be turned on
   function save(activate?: boolean, then?: () => void) {
@@ -198,7 +209,7 @@ export default function Editor({ initial, media, mediaError, ready, library, res
     const public_replies = withDraft(a.public_replies.map((t) => t.trim()).filter(Boolean), replyDraft); // a typed but not yet added reply counts too
     setReplyDraft("");
     setA((p) => ({ ...p, public_replies }));
-    const body = { ...a, public_replies, active: activate ?? a.active, keywords: keywords.split(",").map((k) => k.trim()).filter(Boolean) };
+    const body = { ...a, loose, public_replies, active: activate ?? a.active, keywords };
     const { id, created_at, updated_at, ...rest } = body;
     void created_at; void updated_at;
     start(async () => {
@@ -213,7 +224,7 @@ export default function Editor({ initial, media, mediaError, ready, library, res
         return setError(`It's off now, but your changes aren't saved yet. ${why}`);
       }
       markSaved();
-      setLastSaved({ a: body, keywords, replyDraft: "", delivery });
+      setLastSaved({ a: { ...a, public_replies, active: body.active, keywords: body.keywords }, loose, words: keywords, wordDraft: "", replyDraft: "", delivery });
       setJustSaved(true);
       if (activate !== undefined) setA((p) => ({ ...p, active: activate }));
       if (then) then();
@@ -244,7 +255,7 @@ export default function Editor({ initial, media, mediaError, ready, library, res
     { code: "last_name", label: "Last name" },
     { code: "name", label: "Full name" },
     { code: "username", label: "Username" },
-    ...(sameLine(a.steps, a.steps[i]?.in).some((s) => s.type === "ask_email" && a.steps.indexOf(s) < i) ? [{ code: "email", label: "Email address" }] : []),
+    ...(sameLine(all, all[i]?.in).some((s) => s.type === "ask_email" && all.indexOf(s) < i) ? [{ code: "email", label: "Email address" }] : []),
     ...(delivery === "email" || usesName ? [{ code: "resource_title", label: "Name of the file or link" }] : []),
   ];
   // "Also email it" belongs to the message that sends the link; it is shown in part 2, where the email itself is written.
@@ -253,7 +264,7 @@ export default function Editor({ initial, media, mediaError, ready, library, res
   const linkFirst = opensWithLink(a);
   const askFirst = missingPermission(a.steps);
   const addable = (Object.keys(STEP_INFO) as StepType[]).filter((t) => (t !== "newsletter_optin" || askFirst >= 0 || delivery === "email") && (t !== "ask_email" || !a.steps.some((s) => s.type === "ask_email")) && (t !== "follow_gate" || !a.steps.some((s) => s.type === "follow_gate")) && (t !== "opening_dm" || !a.steps.some((s) => s.type === "opening_dm")));
-  const addPermission = () => setSteps([...a.steps.slice(0, askFirst), { ...newStep("newsletter_optin"), in: a.steps[askFirst].in } as Step, ...a.steps.slice(askFirst)]);
+  const addPermission = () => setSteps([...all.slice(0, askFirst), { ...newStep("newsletter_optin"), in: a.steps[askFirst].in } as Step, ...all.slice(askFirst)]);
   /** On the path of a button: no second email question, follow check or permission for the same person, and never a second first message. */
   const addableOn = (path?: string): StepType[] => {
     const has = new Set(sameLine(a.steps, path).map((s) => s.type));
@@ -261,59 +272,70 @@ export default function Editor({ initial, media, mediaError, ready, library, res
   };
   const addOn = (t: StepType, path?: string) => {
     if (t === "ask_email" && delivery === "direct") setTellConsent(true);
-    putSteps(append(a.steps, t === "deliver" && delivery === "direct" ? ({ ...newStep(t), send_email: false } as Step) : newStep(t), path));
+    putSteps(append(all, t === "deliver" && delivery === "direct" ? ({ ...newStep(t), send_email: false } as Step) : newStep(t), path));
   };
   /** For the plus on a line of the drawing. */
   const addableAt = ({ path, before }: Place): StepType[] => {
-    const probe = insert(a.steps, { type: "tag", tag: "x", id: "probe" }, path, before);
+    const probe = insert(all, { type: "tag", tag: "x", id: "probe" }, path, before);
     const i = probe.findIndex((s) => s.id === "probe");
     // Anyone who comes past here can only get these once.
-    const once = new Set([...sameLine(a.steps, path), ...stepsAfter(probe, i)].map((s) => s.type));
+    const once = new Set([...sameLine(all, path), ...stepsAfter(probe, i)].map((s) => s.type));
     const types = (Object.keys(STEP_INFO) as StepType[]).filter((t) => t !== "opening_dm" && !(["ask_email", "follow_gate", "newsletter_optin"].includes(t) && once.has(t)) && (t !== "newsletter_optin" || once.has("ask_email") || delivery === "email"));
-    const opening = !a.steps.some((s) => s.type === "opening_dm") && (i === 0 || firstDm({ trigger_type: a.trigger_type, steps: probe }, i));
+    const opening = !rootOf(all, path) && !a.steps.some((s) => s.type === "opening_dm") && (i === 0 || firstDm({ trigger_type: a.trigger_type, steps: probe }, i));
     return opening ? ["opening_dm", ...types] : types;
   };
   const addAt = (t: StepType, { path, before }: Place) => {
-    const steps = insert(a.steps, t === "deliver" && delivery === "direct" ? ({ ...newStep(t), send_email: false } as Step) : newStep(t), path, before);
+    const steps = insert(all, t === "deliver" && delivery === "direct" ? ({ ...newStep(t), send_email: false } as Step) : newStep(t), path, before);
     if (t === "ask_email" && delivery === "direct") {
       setTellConsent(true);
-      setDelivery(deliveryOf(steps)); // before the link, it is the email flow of part 2
+      setDelivery(deliveryOf(liveSteps(steps))); // before the link, it is the email flow of part 2
     }
     putSteps(steps);
   };
+  /** Changes to several messages at once in the drawing. The last one can be undone, as long as nothing else changed. */
+  const [undo, setUndo] = useState<{ before: Step[]; after: string } | null>(null);
+  const rearrange = (steps: Step[]) => {
+    setUndo({ before: all, after: JSON.stringify(steps) });
+    const now = liveSteps(steps);
+    if (deliveryOf(now) === "email") setDelivery("email"); // part 2 then asks for what the email flow needs
+    setAll(steps);
+  };
   const lateCheck = lateFollowCheck(a.steps);
-  const placeFollowCheck = () => putSteps(tidy(withFollowCheck(a.steps)));
+  const placeFollowCheck = () => putSteps(tidy([...withFollowCheck(a.steps), ...loose]));
   const addStep = (t: StepType) => {
     if (t === "follow_gate") return placeFollowCheck();
     // Straight in the DM: before the link it is the email flow of part 2, after the link it just comes next (permission first).
     if (t === "ask_email" && delivery === "direct") {
       if (firstLink < 0) return switchDelivery("email");
       setTellConsent(true);
-      return setSteps([...a.steps, ...(a.steps.some((s) => s.type === "newsletter_optin") ? [] : [newStep("newsletter_optin")]), newStep(t)]);
+      return setSteps([...a.steps, ...(a.steps.some((s) => s.type === "newsletter_optin") ? [] : [newStep("newsletter_optin")]), newStep(t), ...loose]);
     }
-    return t === "newsletter_optin" && askFirst >= 0 ? addPermission() : setSteps(t === "opening_dm" ? (a.steps[0]?.type === "follow_gate" ? [a.steps[0], newStep(t), ...a.steps.slice(1)] : [newStep(t), ...a.steps]) : [...a.steps, t === "deliver" && delivery === "direct" ? ({ ...newStep(t), send_email: false } as Step) : newStep(t)]);
+    if (t === "newsletter_optin" && askFirst >= 0) return addPermission();
+    const own = t === "deliver" && delivery === "direct" ? ({ ...newStep(t), send_email: false } as Step) : newStep(t);
+    if (t !== "opening_dm") return setSteps([...a.steps, own, ...loose]);
+    return setSteps(a.steps[0]?.type === "follow_gate" ? [a.steps[0], own, ...a.steps.slice(1), ...loose] : [own, ...all]);
   };
 
   const fields = (i: number) => (
     <div {...FILL_AREA}>
-      <StepFields variables={variables(i)} step={a.steps[i]} a={a} next={a.steps[nextStep(a.steps, i)]} nextNumber={nextStep(a.steps, i) + 1} showEmail={delivery === "email"} ownsLink={i === firstLink} asksEmail={stepsAfter(a.steps, i).some((x) => x.type === "ask_email")} linkLater={stepsAfter(a.steps, i).some(hasLink)} items={items} onItem={(x) => setItems((l) => [x, ...l.filter((y) => y.id !== x.id)])} onLink={(v) => set("resource_url", v)} onChange={(p) => setStep(i, p)} onRemoveButton={(key) => setSteps(a.steps, removeButton(a.steps, i, key))} />
+      <StepFields variables={variables(i)} step={all[i]} a={a} next={all[nextStep(all, i)]} nextNumber={nextStep(all, i) + 1} showEmail={delivery === "email"} ownsLink={i === firstLink} asksEmail={stepsAfter(all, i).some((x) => x.type === "ask_email")} linkLater={stepsAfter(all, i).some(hasLink)} items={items} onItem={(x) => setItems((l) => [x, ...l.filter((y) => y.id !== x.id)])} onLink={(v) => set("resource_url", v)} onChange={(p) => setStep(i, p)} onRemoveButton={(key) => setSteps(all, removeButton(all, i, key))} />
     </div>
   );
   const trouble = (i: number) => problems.filter((p) => p.step === i).map((p) => (
     <p key={p.message} className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-orange/15 px-4 py-3 text-sm">
       {p.message}
-      {buttonTooLong(a.steps[i]) && p.message.includes("too long") && (
+      {buttonTooLong(all[i]) && p.message.includes("too long") && (
         <button type="button" className="btn btn-sm bg-tint/70" onClick={() => setStep(i, { button_action: "none" } as Partial<Step>)}>Send without a button</button>
       )}
     </p>
   ));
 
   const body = (i: number) => {
-    const s = a.steps[i];
+    const s = all[i];
     return (
       <>
-        {s.type === "opening_dm" && a.trigger_type !== "comment" && choices(s).length === 1 && buttonAction(s) === "next" && (
-          <p className="mb-3 rounded-2xl bg-orange/15 px-4 py-3 text-sm">With this trigger the person already messaged you, so this first message is skipped and the next one is sent right away.</p>
+        {s.type === "opening_dm" && (a.trigger_type !== "comment" || !!a.also?.length) && choices(s).length === 1 && buttonAction(s) === "next" && (
+          <p className="mb-3 rounded-2xl bg-orange/15 px-4 py-3 text-sm">{a.trigger_type === "comment" ? "Only for comments. Who sends you a message already wrote to you, so for them" : "With this trigger the person already messaged you, so"} this first message is skipped and the next one is sent right away.</p>
         )}
         {s.type === "follow_gate" && (
           // Instagram only tells if someone follows once they have messaged the owner.
@@ -342,13 +364,22 @@ export default function Editor({ initial, media, mediaError, ready, library, res
     setEditing(null);
     document.cookie = `${FLOW_COOKIE}=${v}; path=/; max-age=31536000; samesite=lax`;
   };
-  const word = a.match_mode === "any" ? "" : keywords.split(",")[0].trim();
-  const startText = { comment: "Someone comments", dm_keyword: "Someone sends a DM", story_reply: "Someone replies to a story", ref_link: "Someone opens your link" }[a.trigger_type] + (word ? ` “${word}”` : "");
+  const starts = triggersOf(a), onlyLink = starts.length === 1 && starts[0] === "ref_link";
+  /** Ticks or unticks one way to start. The last one stays. */
+  const pickTrigger = (t: Trigger) => {
+    const now = sortTriggers(starts.includes(t) ? starts.filter((x) => x !== t) : [...starts, t]);
+    if (!now) return;
+    setA((p) => ({ ...p, ...now }));
+    changed();
+  };
+  const word = a.match_mode === "any" ? "" : (keywords[0] ?? "");
+  const startText = (a.also?.length ? triggersOf(a).map((t) => ({ comment: "Comment", dm_keyword: "DM", story_reply: "Story reply", ref_link: "Link" })[t]).join(" · ")
+    : { comment: "Someone comments", dm_keyword: "Someone sends a DM", story_reply: "Someone replies to a story", ref_link: "Someone opens your link" }[a.trigger_type]) + (word ? ` “${word}”` : "");
   const allOpen = a.steps.length > 0 && a.steps.every((s) => opened.has(s.id!));
 
   const blocked = tried && !!first; // gone as soon as it is solved
   // Offered once nothing is missing any more. It never goes live by itself.
-  const canTurnOn = !a.active && !first && !problems.length && (a.match_mode === "any" || !!keywords.trim());
+  const canTurnOn = !a.active && !first && !problems.length && (a.match_mode === "any" || !!keywords.length);
   const saveLabel = (draft || wrong) && !a.active ? "Save draft" : "Save";
 
   return (
@@ -395,34 +426,38 @@ export default function Editor({ initial, media, mediaError, ready, library, res
       {/* ---------------- trigger */}
       <section className="card space-y-6 p-5 md:p-7">
         <h2 className="card-title">1. Trigger</h2>
-        <div className="grid md:grid-cols-3 gap-4">
-          <div>
-            <label className="label">When someone…</label>
-            <select className="input" value={a.trigger_type} onChange={(e) => set("trigger_type", e.target.value as Automation["trigger_type"])}>
-              <option value="comment">comments on a post / reel</option>
-              <option value="dm_keyword">sends a DM with a keyword</option>
-              <option value="story_reply">replies to a story</option>
-              <option value="ref_link">opens an ig.me/m/ link with ?ref=</option>
-            </select>
-          </div>
-          <div>
-            <label className="label">{a.trigger_type === "ref_link" ? "Ref codes (comma separated)" : "Keywords (comma separated)"}</label>
-            <input className="input" value={keywords} placeholder="agent, workflow" onChange={(e) => { setKeywords(e.target.value); changed(); }} disabled={a.match_mode === "any" && a.trigger_type !== "ref_link"} />
-            {a.match_mode === "any" && a.trigger_type !== "ref_link" && <p className="mt-1 text-[13px] text-muted">Off, because “Match” is set to any text: every message counts, so no keyword is needed.</p>}
-          </div>
-          {a.trigger_type !== "ref_link" && (
-            <div>
-              <label className="label">Match</label>
-              <select className="input" value={a.match_mode} onChange={(e) => set("match_mode", e.target.value as Automation["match_mode"])}>
-                <option value="contains">contains the keyword</option>
-                <option value="exact">is exactly the keyword</option>
-                <option value="any">any text</option>
-              </select>
+        <div className="grid gap-x-8 gap-y-5 md:grid-cols-[270px_minmax(0,1fr)]">
+          <fieldset>
+            <legend className="label">When someone… (one or more)</legend>
+            <div className="inset px-4 py-1">
+              {([["comment", "comments on a reel or post"], ["dm_keyword", "sends a DM"], ["story_reply", "replies to a story"], ["ref_link", "opens your ig.me link"]] as const).map(([t, label]) => (
+                <label key={t} className="flex h-11 cursor-pointer items-center gap-3 text-[15px] font-medium">
+                  <input type="checkbox" className="h-[18px] w-[18px] shrink-0 cursor-pointer accent-ink" checked={starts.includes(t)} onChange={() => pickTrigger(t)} />
+                  {label}
+                </label>
+              ))}
             </div>
-          )}
+          </fieldset>
+          <div className="space-y-4">
+            <div>
+              <label className="label" htmlFor="keywords">{onlyLink ? "Codes in the link (capitals don’t matter)" : "Keywords (capitals don’t matter)"}</label>
+              <KeywordBox id="keywords" words={words} draft={wordDraft} disabled={a.match_mode === "any" && !starts.includes("ref_link")} onDraft={(v) => { setWordDraft(v); changed(); }} onChange={(w) => { setWords(w); changed(); }} />
+              {a.match_mode === "any" && !starts.includes("ref_link") && <p className="mt-1 text-[13px] text-muted">Off, because “Match” is set to any text: {starts.includes("dm_keyword") ? "every DM you get starts this" : "every message counts"}, so no keyword is needed.</p>}
+            </div>
+            {!onlyLink && (
+              <div className="max-w-xs">
+                <label className="label" htmlFor="match">Match</label>
+                <select id="match" className="input" value={a.match_mode} onChange={(e) => set("match_mode", e.target.value as Automation["match_mode"])}>
+                  <option value="contains">contains the keyword</option>
+                  <option value="exact">is exactly the keyword</option>
+                  <option value="any">any text</option>
+                </select>
+              </div>
+            )}
+          </div>
         </div>
-        {a.trigger_type === "ref_link" && (
-          <p className="text-xs text-muted">Share <code className="rounded-md bg-fill px-1.5 py-0.5">https://ig.me/m/YOUR_USERNAME?ref=CODE</code> in your bio, stories or ads. Anyone who opens it starts this flow.</p>
+        {starts.includes("ref_link") && (
+          <p className="text-xs text-muted">Share <code className="rounded-md bg-fill px-1.5 py-0.5">https://ig.me/m/YOUR_USERNAME?ref={onlyLink ? "CODE" : "KEYWORD"}</code> in your bio, stories or ads. Anyone who opens it starts this flow.</p>
         )}
 
         {a.trigger_type === "comment" && (
@@ -504,12 +539,17 @@ export default function Editor({ initial, media, mediaError, ready, library, res
           <Segmented small label="Show the conversation as" value={visual ? "visual" : "list"} onChange={showAs} options={[{ id: "list", label: "List" }, { id: "visual", label: "Visual" }]} />
           {!visual && a.steps.length > 1 && <button type="button" className="btn btn-sm ml-auto" onClick={() => setOpened(new Set(allOpen ? [] : a.steps.map((s) => s.id!)))}>{allOpen ? "Close all" : "Open all"}</button>}
         </div>
-        {visual ? <FlowMap steps={a.steps} trigger={a.trigger_type} start={startText} problem={problem} addable={addableAt} onAdd={addAt} opened={editing} onOpen={setEditing} body={body} onSteps={(steps) => set("steps", steps)} onRemove={(i) => { setEditing(null); void remove(i, null); }} /> : <Flow
+        {visual ? <FlowMap steps={all} trigger={a.trigger_type} start={startText} problem={problem} addable={addableAt} onAdd={addAt}
+          onBranch={(kind, at) => putSteps(addBranch(all, at, kind, newStep))} onMove={(ids, to) => rearrange(moveTo(all, ids, to))}
+          onCopy={(ids) => { const { steps, copied } = duplicate(all, ids); rearrange(steps); return copied; }} onDelete={(ids) => rearrange(tidy(all.filter((s) => !ids.has(s.id!))))}
+          onUndo={undo && undo.after === JSON.stringify(all) ? () => { setAll(undo.before); setUndo(null); } : undefined}
+          opened={editing} onOpen={setEditing} body={body} onSteps={setAll} onRemove={(i) => { setEditing(null); void remove(i, null); }} /> : <Flow
           steps={a.steps} trigger={a.trigger_type} opened={opened} body={body} problem={problem}
           onToggle={(id) => setOpened((o) => { const n = new Set(o); if (!n.delete(id)) n.add(id); return n; })}
-          onSteps={(steps) => set("steps", steps)} onRemove={remove} addable={addableOn} onAdd={addOn}
+          onSteps={(steps) => setAll([...steps, ...loose])} onRemove={remove} addable={addableOn} onAdd={addOn}
         />}
         {linkFirst && a.steps.length === 1 && <p className="text-center text-[13px] text-muted">What you add here is sent once they reply, within 24 hours.</p>}
+        {!visual && loose.length > 0 && <p className="text-[13px] text-muted">{looseRoots(loose).length === 1 ? "One branch isn’t" : `${looseRoots(loose).length} branches aren’t`} connected yet. You see {looseRoots(loose).length === 1 ? "it" : "them"} under Visual.</p>}
         {!visual && <>
         {a.steps.some((s) => !s.in && splits(s)) && <p className="pt-2 text-[13px] font-medium text-muted">Add a message for everyone, after these paths:</p>}
         <div className="flex flex-wrap gap-2">
@@ -564,7 +604,7 @@ export default function Editor({ initial, media, mediaError, ready, library, res
         <button type="button" className="btn" disabled={pending} onClick={guard.stay}>Keep editing</button>
       </Popup>
       <Popup open={!!askLost} onCancel={() => setAskLost(null)} title={askLost?.count === 1 ? "Remove 1 message too?" : `Remove ${askLost?.count ?? 0} messages too?`} text={`${askLost?.count === 1 ? "The message" : "The messages"} on the path below will be removed as well.`}>
-        <button type="button" className="btn-danger" onClick={() => { if (askLost) set("steps", askLost.steps); setAskLost(null); }}>Remove</button>
+        <button type="button" className="btn-danger" onClick={() => { if (askLost) setAll(askLost.steps); setAskLost(null); }}>Remove</button>
         <button type="button" autoFocus className="btn" onClick={() => setAskLost(null)}>Keep</button>
       </Popup>
       <Popup open={tellConsent} onCancel={() => setTellConsent(false)} title="Ask for consent first" text={`An email address is personal data. Under European privacy law (GDPR), you may only send newsletters to people who clearly said yes. ${askFirst < 0 ? "Your automation asks that, before it asks for their email." : "Your automation doesn’t ask that yet: add the question."}`}>

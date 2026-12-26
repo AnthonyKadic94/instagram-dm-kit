@@ -1,7 +1,7 @@
 import "server-only";
 import { newestRow, storeRow } from "./stored";
 import { db } from "./supabase/admin";
-import { LATEST, openManifest } from "./release.mjs";
+import { LATEST, newsSince, openManifest, type NewsItem } from "./release.mjs";
 
 /**
  * Updates. The app only looks whether there is a newer version on GitHub and says so. It can't install anything: that would let
@@ -19,7 +19,8 @@ export type UpdateStatus = {
   /** What people see: "1.1". */
   name: string;
   latestName: string;
-  note: string;
+  /** What is new since the version you have. */
+  news: NewsItem[];
   available: boolean;
   /** The maker marked this version as an important security fix. */
   important: boolean;
@@ -64,7 +65,7 @@ export async function updateStatus(): Promise<UpdateStatus | null> {
     latest: m?.version || "",
     name: name || version,
     latestName: m?.name || m?.version || "",
-    note: m?.note || "",
+    news: m ? newsSince(m, name) : [],
     available,
     important: available && m.important,
     changed,

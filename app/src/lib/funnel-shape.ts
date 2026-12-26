@@ -1,6 +1,6 @@
 import { dayOf } from "./days";
 import { addDays } from "./view-days";
-import { buttonAction, choices, hasLink, mediaIds, nextNumber, opensWithLink, splits, stepsAfter, waitsForTap, type Automation } from "./types";
+import { buttonAction, choices, hasLink, mediaIds, nextNumber, opensWithLink, splits, stepsAfter, waitsForTap, type Automation, type Trigger } from "./types";
 
 export type FunnelEvent = { type: string; media_id: string | null; run_id: string | null; contact_id: string | null; created_at?: string; /** next_tapped: which button (nextNumber). */ tap?: number | null };
 export type Stage = { key: string; label: string; /** null = Instagram doesn't tell */ value: number | null; /** The same for each of PERIODS; null = not known for all of those days. */ last?: (number | null)[] };
@@ -19,10 +19,11 @@ export type Daily = { key: string; label: string; perDay: (number | null)[] };
 type Def = { key: string; label: string; types: string[]; /** Only this "next" button (nextNumber). */ tap?: number; /** "opened" only counts once they passed the follow check: before that it was the button of the check. */ followed?: boolean };
 
 /** The steps people go through in this automation, from top to bottom. */
-export function funnelStages(a: Pick<Automation, "trigger_type" | "steps" | "match_mode">): Def[] {
+export function funnelStages(a: Pick<Automation, "trigger_type" | "steps" | "match_mode"> & { also?: Trigger[] }): Def[] {
   const any = a.match_mode === "any";
   const out: Def[] = [
-    a.trigger_type === "comment" ? { key: "start", label: any ? "Commented" : "Commented the word", types: ["keyword_matched"] }
+    a.also?.length ? { key: "start", label: any ? "Wrote to you" : "Sent the word", types: ["keyword_matched"] }
+      : a.trigger_type === "comment" ? { key: "start", label: any ? "Commented" : "Commented the word", types: ["keyword_matched"] }
       : a.trigger_type === "story_reply" ? { key: "start", label: "Replied to your story", types: ["keyword_matched"] }
       : a.trigger_type === "ref_link" ? { key: "start", label: "Opened your link", types: ["keyword_matched"] }
       : { key: "start", label: any ? "Sent you a DM" : "Sent you the word", types: ["keyword_matched"] },
@@ -54,7 +55,7 @@ export function funnelStages(a: Pick<Automation, "trigger_type" | "steps" | "mat
  * One funnel for all posts together and one per post. After the first message everything is counted once per
  * conversation, so somebody who taps the same button three times counts once.
  */
-export function buildFunnels(a: Pick<Automation, "trigger_type" | "steps" | "match_mode" | "media_id">, events: FunnelEvent[], views: Record<string, number> | null, allPosts: string[], days: string[] = [], viewDays: Record<string, (number | null)[]> = {}, posted: Record<string, string> = {}): Funnel[] {
+export function buildFunnels(a: Pick<Automation, "trigger_type" | "steps" | "match_mode" | "media_id"> & { also?: Trigger[] }, events: FunnelEvent[], views: Record<string, number> | null, allPosts: string[], days: string[] = [], viewDays: Record<string, (number | null)[]> = {}, posted: Record<string, string> = {}): Funnel[] {
   const place = new Map(days.map((d, i) => [d, i]));
   const from = days.length ? Date.parse(days[0]) - 86_400_000 : Infinity; // a day early: time zones
   const stages = funnelStages(a);
@@ -126,7 +127,7 @@ function merge(key: string, list: Funnel[], views: Stage | undefined): Funnel {
     if (!same && !GENERAL[k]) continue; // two different buttons
     places.forEach((p, i) => { at[i] = p; });
     if (k === "views") { if (views) stages.push(views); continue; }
-    stages.push({ key: k, label: same ? label : GENERAL[k], value: all.reduce((n, s) => n + (s.value ?? 0), 0), last: PERIODS.map((_, p) => all.reduce((n, s) => n + (s.last?.[p] ?? 0), 0)) });
+    stages.push({ key: k, label: same ? label : k === "start" && !all.every((s) => s.label.startsWith("Commented")) ? "Wrote to you" : GENERAL[k], value: all.reduce((n, s) => n + (s.value ?? 0), 0), last: PERIODS.map((_, p) => all.reduce((n, s) => n + (s.last?.[p] ?? 0), 0)) });
   }
   return { key, stages, daily: [] };
 }

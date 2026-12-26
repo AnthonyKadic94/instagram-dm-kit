@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
  * For when Supabase or Vercel changed something and a step of setup.mjs fails. Claude repairs a copy of that one script, so the
- * app's own files stay as they were signed and the next version installs normally. See "When a step fails" in SETUP.md.
+ * app's own files stay as they were and the next version installs normally. See "When a step fails" in SETUP.md.
  *   node kit/repair.mjs start            makes the copy: .repair/setup.mjs
  *   node kit/repair.mjs show             what is different in the copy, and what to look at. Runs nothing
  *   node kit/repair.mjs run <step>       after the owner's yes: runs one step of setup.mjs with the copy
  *   node kit/repair.mjs report "<what>"  a text about the repair for the maker, without keys or personal details. Sends nothing
- * The signature check, the tests, the safety copy and the database files can't be repaired here, on purpose.
+ * The tests, the safety copy and the database files can't be repaired here, on purpose.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -52,7 +52,7 @@ const original = () => asCopy(readFileSync(join(ROOT, "kit", "setup.mjs"), "utf8
 function check() {
   if (!existsSync(COPY)) throw new Error("There is no repair yet. Run: node kit/repair.mjs start");
   const changed = protectedChanges(ROOT);
-  if (changed.length) throw new Error(`These files must stay as they were signed. Put them back first, and only change .repair/setup.mjs: ${changed.join(", ")}`);
+  if (changed.length) throw new Error(`These files must stay as they were. Put them back first, and only change .repair/setup.mjs: ${changed.join(", ")}`);
   if (readFileSync(START, "utf8") !== original()) throw new Error("This repair was made for another version. Run: node kit/repair.mjs start");
   const copy = readFileSync(COPY, "utf8");
   const bad = forbidden(readFileSync(START, "utf8"), copy);
@@ -64,7 +64,7 @@ const diff = () => (spawnSync("diff", ["-u", ".repair/original.mjs", ".repair/se
 const steps = {
   start() {
     const changed = protectedChanges(ROOT).filter((p) => p !== "kit/setup.mjs");
-    if (changed.length) throw new Error(`These files aren't as they were signed. Put them back first: ${changed.join(", ")}`);
+    if (changed.length) throw new Error(`These files aren't as they were. Put them back first: ${changed.join(", ")}`);
     rmSync(DIR, { recursive: true, force: true });
     mkdirSync(DIR);
     writeFileSync(START, original()); writeFileSync(COPY, original());

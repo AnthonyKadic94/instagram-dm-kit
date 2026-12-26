@@ -669,7 +669,81 @@ console.log(`✅ all flow assertions passed (${calls.length} Instagram API calls
   assert.deepEqual(tidy(checked.map((s, i) => (i ? s : { ...s, split: false }))).map((s) => [s.type, s.in]), [["follow_gate", undefined], ["opening_dm", undefined]], "and back again");
   const three = tidy(append(base2.map((s, i) => (i ? s : addButton(s as any))), say("c1"), "s1.c"));
   assert.equal(names(removeButton(three, 0, "a")), "Q b1@s1.a c1@s1.c end", "the others keep their own messages");
+  /* ---- branches, and several messages at once */
+  const { addBranch, branchKinds, canGo, duplicate, liveSteps, looseSteps, moveTo, together, withBelow } = await import("../src/app/(dashboard)/automations/[id]/paths");
+  const hii = { ...newStep("follow_gate"), text: "Hii {first_name}! Follow?" } as Step;
+  const real = tidy([hii, say("Thanks", undefined, { button_action: "next", link_label: "Send it over" }), permission, ask, deliver]);
+  assert.deepEqual(branchKinds(real, { before: "s2" }), ["follow"].concat("button"));
+  const two = addBranch(real, { before: "s2" }, "follow", newStep) as any[];
+  assert.deepEqual(two.map((s) => [s.type, s.in]), [["follow_gate", undefined], ["message", "s1.old"], ["message", "s1.new"], ["newsletter_optin", undefined], ["ask_email", undefined], ["deliver", undefined]], "both ways get their own copy, the rest stays for everyone");
+  assert.deepEqual([two[1].text, two[2].text, two[1].link_label], ["Hey {first_name}! 👋 Thanks", "Thanks", "Send it over"], "who already follows is greeted there");
+  assert.equal(new Set(two.map((s) => s.id)).size, 6);
+  assert.deepEqual(flowProblems({ trigger_type: "comment", steps: two, resource_url: "https://x.y" }), []);
+  const line3 = tidy([say("one"), say("two"), say("three")]);
+  const tapped = addBranch(line3, { before: "s2" }, "button", newStep) as any[];
+  assert.deepEqual([names(tapped), tapped[0].link_label, tapped[0].more_buttons[0].label], ["one two@s1.a three", "Option 1", "Option 2"]);
+  assert.equal(names(addBranch(line3, {}, "follow", newStep).slice(0, 4)), `one two three ${(newStep("follow_gate") as any).text.split(" ")[0]}`);
+  assert.equal((addBranch(line3, {}, "follow", newStep)[3] as any).split, true);
+  assert.deepEqual(addBranch(tidy([permission, ask, deliver]), { before: "s2" }, "email", newStep).map((s) => s.in), [undefined, "s1.yes", undefined]);
+  const third = addBranch(base2, { path: "s1.a" }, "button", newStep); assert.equal(names(third), "Q a1@s1.a b1@s1.b end"); assert.equal((third[1] as any).more_buttons.length, 1);
+
+  assert.deepEqual(withBelow(base2, new Set(["s1"])), ["s1", "s2", "s3"]);
+  const dup = duplicate(base2, new Set(["s1", "s2", "s3"]));
+  assert.equal(names(dup.steps), "Q a1@s1.a b1@s1.b end Q@loose1.a a1@s5.a b1@s5.b"); assert.deepEqual([...dup.copied], ["s5", "s6", "s7"]);
+  assert.equal(names(liveSteps(dup.steps)), names(base2)); assert.equal(looseSteps(dup.steps).length, 3);
+  assert.equal(names(duplicate(dup.steps, new Set(["s6"])).steps), "Q a1@s1.a b1@s1.b end Q@loose1.a a1@s5.a b1@s5.b a1@loose2.a");
+  assert.equal(names(moveTo(dup.steps, dup.copied, {})), "Q a1@s1.a b1@s1.b end Q a1@s5.a b1@s5.b", "a loose branch at the end");
+  assert.equal(names(moveTo(dup.steps, dup.copied, { path: "s1.b", before: "s3" })), "Q a1@s1.a Q@s1.b a1@s5.a b1@s5.b b1@s1.b end", "or in between, on a path");
+  assert.equal(names(moveTo(base2, new Set(["s2", "s4"]), { path: "s1.b" })), "Q b1@s1.b a1@s1.b end@s1.b", "cards from two places become one piece");
+  assert.equal(canGo(base2, new Set(["s1", "s2", "s3"]), { path: "s1.b" }), false); assert.equal(moveTo(base2, new Set(["s1", "s2", "s3"]), { path: "s1.b" }), base2);
+  assert.equal(names(move(dup.steps, 5, -1)!), "Q a1@s1.a b1@s1.b end a1@loose1.a Q@loose1.a b1@s5.b", "a loose branch works like the rest");
+  assert.equal(names(without(dup.steps, 0)), "end Q@loose1.a a1@s5.a b1@s5.b");
+  const copied = duplicate(tidy([opening, deliver]), new Set(["s1"])).steps[2] as any;
+  assert.deepEqual([copied.type, copied.link_label, copied.button_action, copied.button_label], ["message", (opening as any).button_label, "next", undefined], "never a second first message");
+  const back = together([...base2, say("extra", undefined, { id: "s6" })], looseSteps(dup.steps));
+  assert.equal(new Set(back.map((s) => s.id)).size, back.length); assert.equal(looseSteps(back).length, 3, "ids that were used meanwhile don't break a loose branch");
+
   assert.deepEqual(flowProblems({ trigger_type: "dm_keyword", steps: [say("x", "s9.a")] }).map((p) => p.message), ["This message belongs to a button that isn't there."]);
   assert.deepEqual(flowProblems({ trigger_type: "dm_keyword", steps: split, resource_url: "https://x.y" }), []);
   assert.ok(automationSchema.safeParse({ name: "x", steps: split }).success);
+}
+
+/* ---- one automation that starts with a comment, a DM and a story reply */
+{
+  const { otherTriggers, saveTriggers, sortTriggers, withTriggers } = await import("../src/lib/triggers");
+  const { addWords } = await import("../src/app/(dashboard)/automations/[id]/keyword-box");
+  const { when } = await import("../src/app/(dashboard)/automations/describe");
+  const { funnelStages } = await import("../src/lib/funnel-shape");
+  const { db } = await import("../src/lib/supabase/admin");
+  assert.deepEqual(sortTriggers(["story_reply", "comment", "nonsense", "dm_keyword", "comment"]), { trigger_type: "comment", also: ["dm_keyword", "story_reply"] });
+  assert.equal(sortTriggers(["nonsense", undefined]), null);
+  assert.deepEqual(addWords(["Guide"], " guide, two  words ,GUIDE,🔥,🔥"), ["Guide", "two words", "🔥"], "capitals make no second word");
+
+  const many = { ...tables.automations[0], id: "many", active: true, trigger_type: "comment", keywords: ["Multi"], match_mode: "contains", media_id: "M77", cooldown_hours: 0, public_reply_enabled: false, resource_url: "https://x.y", steps: [newStep("opening_dm"), { ...newStep("message"), text: "Next one" }] } as any;
+  tables.automations = [many];
+  const from = async (who: string, message: object) => { const n = sends().length; await processPayload({ object: "instagram", entry: [{ id: "BIZ", messaging: [{ sender: { id: who }, recipient: { id: "BIZ" }, timestamp: 1, message }] }] } as any); return sends().slice(n); };
+  const story = { reply_to: { story: { id: "st1" } } };
+  assert.equal((await from("T1", { mid: "t1", text: "MULTI" })).length, 0, "only a comment starts it so far");
+  assert.equal(await saveTriggers(db(), "many", ["dm_keyword"]), null);
+  assert.equal(await saveTriggers(db(), "many", ["story_reply"]), null);
+  assert.deepEqual([...(await otherTriggers(db()))], [["many", ["story_reply"]]], "saving again replaces it");
+  assert.equal((await from("T2", { mid: "t2", text: "multi" })).length, 0);
+  assert.deepEqual((await from("T3", { mid: "t3", text: "multi please", ...story })).map((s) => s.body.message.text), ["Next one"], "a story reply: they wrote first, so no first button");
+  await saveTriggers(db(), "many", ["dm_keyword", "story_reply"]);
+  assert.deepEqual((await from("T4", { mid: "t4", text: "MuLtI" })).map((s) => s.body.message.text), ["Next one"]);
+  assert.equal(tables.events.filter((e) => e.type === "keyword_matched").at(-1)!.meta.trigger, "dm_keyword");
+  assert.equal((await from("T5", { mid: "t5", text: "hello" })).length, 0, "another word starts nothing");
+  const n = sends().length;
+  await processPayload(comment("c-many", "multi", "T6", "M77"));
+  assert.deepEqual(sends().slice(n).map((s) => s.body.recipient), [{ comment_id: "c-many" }], "and a comment still does");
+  many.steps = [{ ...newStep("message"), text: "Hi" }];
+  const answers = tables.events.filter((e) => e.type === "opened").length;
+  await from("T7", { mid: "t7", text: "multi" });
+  assert.equal(tables.events.filter((e) => e.type === "opened").length, answers + 1, "who wrote first counts as answered, so the results add up");
+  const [full] = await withTriggers(db(), [many]);
+  assert.equal(when(full), "Someone comments, sends you a DM or replies to your story with “Multi”");
+  assert.equal(funnelStages(full)[0].label, "Sent the word");
+  await saveTriggers(db(), "many", []);
+  assert.equal((await otherTriggers(db())).size, 0);
+  console.log("✅ one automation with several triggers");
 }

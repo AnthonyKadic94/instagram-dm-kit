@@ -6,6 +6,8 @@ import { db } from "@/lib/supabase/admin";
 import { listMedia, type IgMedia } from "@/lib/instagram";
 import { directSteps, mediaIds, NO_REEL, type Automation } from "@/lib/types";
 import { archivedIds } from "@/lib/archive";
+import { looseOf } from "@/lib/loose";
+import { withTriggers } from "@/lib/triggers";
 import { askedWords } from "@/lib/caption";
 import { complete, ownerDetails } from "@/lib/details";
 import { senderReady } from "@/lib/email";
@@ -24,7 +26,7 @@ export default async function AutomationPage(props: PageProps<"/automations/[id]
   if (id !== "new") {
     const { data } = await db().from("automations").select("*").eq("id", id).maybeSingle();
     if (!data) notFound();
-    automation = data as Automation;
+    [automation] = await withTriggers(db(), [data as Automation]);
   } else if (typeof sp.media === "string") {
     // This post may already have an automation (also one that runs on several posts): open that one, not a blank copy.
     const [{ data }, archived] = await Promise.all([db().from("automations").select("id, media_id, active").eq("trigger_type", "comment"), archivedIds()]);
@@ -67,9 +69,10 @@ export default async function AutomationPage(props: PageProps<"/automations/[id]
       cooldown_hours: 24,
     } as Automation);
 
-  const [ready, { count }] = await Promise.all([
+  const [ready, { count }, loose] = await Promise.all([
     Promise.all([ownerDetails(db()), senderReady()]).then(([d, sender]) => ({ details: complete(d), sender })),
     automation ? db().from("events").select("id", { count: "exact", head: true }).eq("automation_id", automation.id).eq("type", "keyword_matched") : { count: 0 },
+    automation ? looseOf(automation.id) : [],
   ]);
 
   // Only once it has run. Loads alongside: the editor doesn't wait for the results.
@@ -78,7 +81,7 @@ export default async function AutomationPage(props: PageProps<"/automations/[id]
       <ResultsView a={automation} />
     </Suspense>
   );
-  return <Editor initial={initial} media={media} mediaError={mediaError} ready={ready} library={await library} results={results || null} visual={await getVisualFlow()} />;
+  return <Editor initial={initial} loose={loose} media={media} mediaError={mediaError} ready={ready} library={await library} results={results || null} visual={await getVisualFlow()} />;
 }
 
 /** "Reel: first words of the caption", cut between words. */

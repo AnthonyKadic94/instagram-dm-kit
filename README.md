@@ -11,7 +11,7 @@ These links always give you the newest version. The code is in the folder [app](
 
 ## Updates
 
-Your app tells you when there is a new version. It never installs one by itself: Claude checks it, explains what changes and asks you first.
+Your app tells you when there is a big new version. Claude shows you what is new and installs it after your yes.
 
 ## How it connects to Instagram
 
