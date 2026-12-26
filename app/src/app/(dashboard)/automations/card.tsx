@@ -4,6 +4,8 @@ import { LinkButton } from "@/components/nav";
 /** Cards are about as wide as they are high; on a phone they fill the width. */
 export const CARD_GRID = "grid gap-4 sm:grid-cols-[repeat(auto-fill,minmax(300px,340px))]";
 
+const MAIN = "btn w-full !bg-white !py-3 !text-[17px] !font-semibold !text-on-accent shadow-[0_3px_14px_rgba(20,21,23,0.16)]";
+
 const short = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 10_000 ? `${Math.round(n / 1000)}K` : n.toLocaleString("en"));
 
 /** One automation in the list: title, covers, the word, four small numbers and the way to the results. */
@@ -21,7 +23,8 @@ export function AutomationCard({ id, title, corner, covers, symbol = "∞", abou
   stats: { label: string; value: number }[];
   /** Where a tap on the covers goes. */
   open: string;
-  results: string;
+  /** Null = it has never run, so there is nothing to see yet: the big button opens it instead. */
+  results: string | null;
   /** The small buttons at the bottom. */
   children: React.ReactNode;
 }) {
@@ -57,7 +60,9 @@ export function AutomationCard({ id, title, corner, covers, symbol = "∞", abou
         ))}
       </dl>
       <div className="mt-auto space-y-3">
-        <LinkButton href={results} prefetch transitionTypes={["zoom"]} className="btn w-full !bg-white !py-3 !text-[17px] !font-semibold !text-on-accent shadow-[0_3px_14px_rgba(20,21,23,0.16)]">See results</LinkButton>
+        {results
+          ? <LinkButton href={results} prefetch transitionTypes={["zoom"]} className={MAIN}>See results</LinkButton>
+          : <LinkButton href={open} prefetch className={MAIN}>Edit</LinkButton>}
         <div className="flex items-center gap-2">{children}</div>
       </div>
     </li>

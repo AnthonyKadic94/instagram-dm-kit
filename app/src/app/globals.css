@@ -73,9 +73,15 @@
 
 /* Settings > Appearance > Menu: "side:" styles count when the menu is not at the bottom. --side is the room for it on the left. */
 @custom-variant side (&:where(:root[data-menu="side"] *));
+/* That menu can be small (only icons): always on a tablet, on a laptop when the owner folds it. wide = with the names. */
+@custom-variant wide { @media (min-width: 64rem) { &:where(:root[data-menu="side"]:not([data-small]) *) { @slot; } } }
+@custom-variant narrow {
+  @media (min-width: 48rem) and (max-width: 63.99rem) { &:where(:root[data-menu="side"] *) { @slot; } }
+  @media (min-width: 64rem) { &:where(:root[data-menu="side"][data-small] *) { @slot; } }
+}
 :root { --side: 0px; }
 @media (min-width: 48rem) { :root[data-menu="side"] { --side: 76px; } }
-@media (min-width: 64rem) { :root[data-menu="side"] { --side: 220px; } }
+@media (min-width: 64rem) { :root[data-menu="side"]:not([data-small]) { --side: 220px; } }
 /* That menu is a dark panel in both themes; in the dark theme it is only a little lighter than the page. */
 @media (min-width: 48rem) { :root[data-menu="side"][data-theme="dark"] { --dock: #191a18; --dock-ink: #f4f4ef; --dock-on: #f4f4ef; --dock-on-ink: #141517; } }
 

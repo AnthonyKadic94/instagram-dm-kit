@@ -4,7 +4,7 @@ import { EmptyState } from "@/components/empty-state";
 import { mediaIds } from "@/lib/types";
 import { db } from "@/lib/supabase/admin";
 import { listMedia, listViews, type IgMedia } from "@/lib/instagram";
-import { pct, perMedia } from "@/lib/stats";
+import { pct, perAutomation, perMedia, ran } from "@/lib/stats";
 import { LinkButton } from "@/components/nav";
 import { archivedIds } from "@/lib/archive";
 import { quoted, unanswered } from "@/lib/caption";
@@ -17,7 +17,7 @@ export default async function Posts(props: PageProps<"/posts">) {
   await requireOwner();
   const only = (await props.searchParams).show === "unanswered";
   // Instagram (cached), stats and automations load at the same time.
-  const [mediaResult, views, stats, { data: allAutos }, archived] = await Promise.all([
+  const [mediaResult, views, stats, { data: allAutos }, archived, perAuto] = await Promise.all([
     listMedia(50).then(
       (media) => ({ media, error: null as string | null }),
       (e: unknown) => ({ media: [] as IgMedia[], error: e instanceof Error ? e.message : String(e) }),
@@ -26,6 +26,7 @@ export default async function Posts(props: PageProps<"/posts">) {
     perMedia(),
     db().from("automations").select("id,name,media_id,active,keywords,match_mode").eq("trigger_type", "comment"),
     archivedIds(),
+    perAutomation(),
   ]);
   const { media, error } = mediaResult;
   const autos = (allAutos || []).filter((a) => !archived.has(a.id));
@@ -33,6 +34,7 @@ export default async function Posts(props: PageProps<"/posts">) {
   const shown = only ? media.filter((m) => open.has(m.id)) : media;
   const anyPost = autos.filter((a) => !a.media_id && a.active);
 
+  const seen = (a: { id: string }) => ran(perAuto.get(a.id)); // has results to show
   return (
     <ResultsSwitch>
       {!error && !views && <p className="text-[13px] text-muted">Views show “–” because Instagram needs one extra permission for them (instagram_manage_insights).</p>}
@@ -105,8 +107,9 @@ export default async function Posts(props: PageProps<"/posts">) {
                   ))}
                   {!alert && !own.length && anyPost.length > 0 && <div className="truncate text-muted sm:whitespace-normal">Covered by an “any post” automation: {anyPost.map((a) => a.name).join(", ")}</div>}
                   {alert?.helper && <AddHere id={alert.helper.id} name={alert.helper.name} media={m.id} />}
-                  {main && <LinkButton href={`/automations/${main.id}/results?reel=${m.id}`} transitionTypes={["zoom"]} className="btn w-full !bg-white !py-2.5 !text-[15px] !font-semibold !text-on-accent shadow-[0_3px_14px_rgba(20,21,23,0.16)] sm:mt-1">See results</LinkButton>}
-                  {own.length ? (
+                  {main && seen(main) && <LinkButton href={`/automations/${main.id}/results?reel=${m.id}`} transitionTypes={["zoom"]} className="btn w-full !bg-white !py-2.5 !text-[15px] !font-semibold !text-on-accent shadow-[0_3px_14px_rgba(20,21,23,0.16)] sm:mt-1">See results</LinkButton>}
+                  {own.length > 0 && !seen(main) && <LinkButton href={`/automations/${own[0].id}`} className="btn w-full !bg-white !py-2.5 !text-[15px] !font-semibold !text-on-accent shadow-[0_3px_14px_rgba(20,21,23,0.16)] sm:mt-1">Edit automation</LinkButton>}
+                  {own.length ? seen(main) && (
                     <LinkButton href={`/automations/${own[0].id}`} className="btn btn-sm w-full">Edit automation</LinkButton>
                   ) : (
                     <LinkButton href={`/automations/new?media=${m.id}`} className="btn btn-sm w-full sm:mt-1" aria-label="Add automation for this post">

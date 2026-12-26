@@ -60,6 +60,10 @@ export async function saveAutomation(id: string | null, json: string): Promise<{
     s.link_url = withHttps(s.link_url);
     if (!s.link_url) delete s.link_url;
     if (!s.link_label) delete s.link_label;
+    for (const b of s.more_buttons || []) {
+      b.link_url = withHttps(b.link_url);
+      if (!b.link_url) delete b.link_url;
+    }
   }
   const parsed = automationSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues.map(issueText).join(" ") };
@@ -126,7 +130,7 @@ function problemText(a: Parameters<typeof flowProblems>[0]) {
 
 function issueText(i: { path: PropertyKey[]; message: string }) {
   const [root, index, field] = i.path;
-  const names: Record<string, string> = { text: "write the message text.", button_label: "give the button a name (max 20 characters).", link_label: "the button name can be max 20 characters.", link_url: "the link is not valid.", tag: "fill in the tag." };
+  const names: Record<string, string> = { text: "write the message text.", button_label: "give the button a name (max 20 characters).", link_label: "the button name can be max 20 characters.", link_url: "the link is not valid.", more_buttons: "check the names (max 20 characters) and links of the buttons.", tag: "fill in the tag." };
   if (root === "steps" && typeof index === "number") return `Message ${index + 1}: ${names[String(field)] ?? `${String(field)}: ${i.message}`}`;
   return root === "name" ? "Give the automation a name." : `${i.path.join(".")}: ${i.message}`;
 }

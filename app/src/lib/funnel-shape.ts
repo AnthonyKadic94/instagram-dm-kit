@@ -1,6 +1,6 @@
 import { dayOf } from "./days";
 import { addDays } from "./view-days";
-import { buttonAction, mediaIds, nextNumber, opensWithLink, type Automation } from "./types";
+import { buttonAction, choices, hasLink, mediaIds, nextNumber, opensWithLink, splits, stepsAfter, waitsForTap, type Automation } from "./types";
 
 export type FunnelEvent = { type: string; media_id: string | null; run_id: string | null; contact_id: string | null; created_at?: string; /** next_tapped: which button (nextNumber). */ tap?: number | null };
 export type Stage = { key: string; label: string; /** null = Instagram doesn't tell */ value: number | null; /** The same for each of PERIODS; null = not known for all of those days. */ last?: (number | null)[] };
@@ -35,16 +35,17 @@ export function funnelStages(a: Pick<Automation, "trigger_type" | "steps" | "mat
     else out.push({ key: "opened", label: action === "none" ? "Replied to the DM" : "Tapped the DM button", types: ["opened"] });
   }
   for (const [i, s] of a.steps.entries()) {
-    const next = buttonAction(s) === "next" && i < a.steps.length - 1;
+    const next = waitsForTap(a.steps, i) && stepsAfter(a.steps, i).length > 0;
+    if (s.in && next) continue; // only some people get this message, so it is no step of the whole funnel
     if (next && s.type === "opening_dm" && checksFirst && a.trigger_type === "comment") out.push({ key: "opened", label: "Tapped the DM button", types: ["opened", "next_tapped"], tap: 0, followed: true });
     if (next && s.type === "message") {
       const tap = nextNumber(a.steps, i);
-      out.push({ key: `next${tap}`, label: `Tapped “${s.link_label || "Next"}”`, types: ["next_tapped"], tap });
+      out.push({ key: `next${tap}`, label: splits(s) ? "Chose a button" : `Tapped “${choices(s).find((c) => c.action === "next")?.label || "Next"}”`, types: ["next_tapped"], tap });
     }
     if (s.type === "follow_gate") out.push({ key: "follow", label: "Follows you", types: ["follow_confirmed"] });
     if (s.type === "ask_email") out.push({ key: "email", label: "Left their email", types: ["email_collected"] });
     if (s.type === "newsletter_optin") out.push({ key: "newsletter", label: "Said yes to your emails", types: ["newsletter_optin"] });
-    if (buttonAction(s) === "link" && !(i === 0 && a.trigger_type === "comment")) out.push({ key: "link", label: "Clicked the link", types: ["link_clicked"] });
+    if (hasLink(s) && !(i === 0 && !waitsForTap(a.steps, 0) && a.trigger_type === "comment")) out.push({ key: "link", label: "Clicked the link", types: ["link_clicked"] });
   }
   return out.filter((d, i) => out.findIndex((x) => x.key === d.key) === i);
 }

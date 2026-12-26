@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { HeaderStatus, HealthDot } from "./health";
 import { APP } from "@/lib/name";
+import { SMALL_COOKIE } from "@/lib/small-menu";
 import { LiquidPill, LiquidStart } from "./liquid";
 import { Logo } from "./logo";
 import { startTour } from "./tour";
@@ -188,9 +189,9 @@ export function Dock() {
     <div aria-hidden style={{ viewTransitionName: "dock-fade" }} className="dock-fade"><i /><i /><i /><b /></div>
     <nav id="dock" style={{ viewTransitionName: "dock" }} className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-[calc(env(safe-area-inset-bottom)+12px)] md:pb-5 side:max-md:hidden side:md:inset-y-0 side:md:right-auto side:md:p-0">
       <div className="pointer-events-auto relative flex items-center gap-0.5 rounded-full bg-dock p-1.5 shadow-[0_12px_40px_rgba(0,0,0,0.25)] side:md:w-[var(--side)] side:md:flex-col side:md:items-stretch side:md:gap-1 side:md:overflow-y-auto side:md:overflow-x-hidden side:md:rounded-none side:md:px-3.5 side:md:pb-5 side:md:pt-[calc(env(safe-area-inset-top)+20px)] side:md:shadow-[inset_-1px_0_0_rgba(255,255,255,0.07)]">
-        <div className="hidden shrink-0 items-center gap-2.5 side:md:flex side:md:max-lg:justify-center">
-          <LogoButton><HealthDot className="absolute -right-1 top-0 lg:hidden" /></LogoButton>
-          <HomeLink className="flex min-w-0 flex-col gap-1.5 active:opacity-70 max-lg:hidden">
+        <div className="hidden shrink-0 items-center gap-2.5 side:md:flex narrow:justify-center">
+          <LogoButton><HealthDot className="absolute -right-1 top-0 wide:hidden" /></LogoButton>
+          <HomeLink className="flex min-w-0 flex-col gap-1.5 active:opacity-70 narrow:hidden">
             <span className="text-[15px] font-semibold leading-none text-dock-ink">{APP}</span>
             <HeaderStatus />
           </HomeLink>
@@ -221,7 +222,7 @@ export function Dock() {
                 {icon(t.d)}
                 <Pending className="absolute -right-1.5 -top-1.5 !h-3 !w-3 !border-[1.5px]" />
               </span>
-              <span aria-hidden className={`relative hidden transition-[grid-template-columns,opacity] duration-[380ms] ease-[cubic-bezier(0.5,0,0.2,1)] motion-reduce:transition-none min-[400px]:grid side:md:max-lg:!hidden side:lg:!grid-cols-[1fr] side:lg:!opacity-100 ${on ? "grid-cols-[1fr] opacity-100" : "grid-cols-[0fr] opacity-0"}`}>
+              <span aria-hidden className={`relative hidden transition-[grid-template-columns,opacity] duration-[380ms] ease-[cubic-bezier(0.5,0,0.2,1)] motion-reduce:transition-none min-[400px]:grid narrow:!hidden wide:!grid-cols-[1fr] wide:!opacity-100 ${on ? "grid-cols-[1fr] opacity-100" : "grid-cols-[0fr] opacity-0"}`}>
                 <span className="min-w-0 overflow-hidden">
                   <span data-name className="inline-block whitespace-nowrap pl-2 pr-1 text-[15px] font-medium">{t.label}</span>
                 </span>
@@ -230,8 +231,31 @@ export function Dock() {
           );
         })}
       </div>
+      <FoldMenu />
     </nav>
     </>
+  );
+}
+
+/** On the edge of the menu on the left (laptop): folds it to only icons, and back. Remembered on this device. */
+function FoldMenu() {
+  const fold = () => {
+    const root = document.documentElement, room = document.getElementById("room"), box = document.querySelector<HTMLElement>("#dock > div");
+    const from = getComputedStyle(root).getPropertyValue("--side");
+    const small = root.toggleAttribute("data-small");
+    document.cookie = `${SMALL_COOKIE}=${small ? 1 : ""}; path=/; max-age=${small ? 31536000 : 0}; samesite=lax`;
+    dispatchEvent(new Event("menu-moved")); // the pill takes its new width
+    if (calm()) return;
+    const to = getComputedStyle(root).getPropertyValue("--side");
+    const how = { duration: 300, easing: EASE };
+    room?.animate({ paddingLeft: [from, to] }, how);
+    box?.animate({ width: [from, to] }, how);
+    document.getElementById("fold-menu")?.animate({ left: [`calc(${from} - 14px)`, `calc(${to} - 14px)`] }, how);
+  };
+  return (
+    <button id="fold-menu" type="button" aria-label="Make the menu smaller or bigger" title="Smaller or bigger menu" onClick={fold} className="pointer-events-auto absolute left-[calc(var(--side)-14px)] top-[66px] hidden h-7 w-7 cursor-pointer place-items-center rounded-full bg-tint text-ink shadow-[0_2px_10px_rgba(0,0,0,0.25)] ring-1 ring-ink/10 transition-[scale] active:scale-90 side:lg:grid">
+      <span className="grid transition-transform duration-300 narrow:rotate-180">{icon("M14.5 6l-6 6 6 6", 14)}</span>
+    </button>
   );
 }
 

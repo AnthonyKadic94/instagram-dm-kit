@@ -1,4 +1,4 @@
-import { buttonAction, EMAIL_TEXTS, FOLLOW_TEXTS, textLimit, textSize, type Step, type StepType } from "@/lib/types";
+import { buttonAction, choices, EMAIL_TEXTS, FOLLOW_TEXTS, hasLink, stepsAfter, textLimit, textSize, type Step, type StepType } from "@/lib/types";
 
 /* What the editor knows about each kind of step. */
 
@@ -18,7 +18,7 @@ export type Delivery = "direct" | "email";
 /** "email" = they leave their email before they get the link. Asking for it after the link is still "direct". */
 export function deliveryOf(steps: Step[]): Delivery {
   const email = steps.findIndex((s) => EMAIL_STEPS.includes(s.type));
-  const link = steps.findIndex((s) => buttonAction(s) === "link");
+  const link = steps.findIndex(hasLink);
   return email < 0 || (link >= 0 && link < email && !steps.some((s) => s.type === "deliver" && s.send_email)) ? "direct" : "email";
 }
 
@@ -37,26 +37,27 @@ export function newStep(type: StepType): Step {
 
 /** The link goes out before the follow check, so everyone gets it. Gives the place of that check, or -1. */
 export function lateFollowCheck(steps: Step[]) {
-  const link = steps.findIndex((s) => buttonAction(s) === "link");
-  const check = steps.findIndex((s) => s.type === "follow_gate");
-  return link >= 0 && check > link ? check : -1;
+  return steps.findIndex((s, i) => s.type === "follow_gate" && steps.some((x, j) => j < i && hasLink(x) && stepsAfter(steps, j).includes(s)));
 }
 
 /** Puts the follow check on top. The other steps stay as they are; the owner can still move it. */
 export function withFollowCheck(all: Step[]): Step[] {
   const check = all.find((s) => s.type === "follow_gate") ?? newStep("follow_gate");
-  return [check, ...all.filter((s) => s !== check)];
+  const { in: _path, ...top } = check; // out of the path of a button, if it was on one
+  void _path;
+  return [top as Step, ...all.filter((s) => s !== check)];
 }
 
 /** What moves the conversation from this step to the next one. */
 export function between(s: Step, trigger: string, afterCheck = false) {
   if (buttonTooLong(s)) return "Waiting for a shorter text, or no button";
-  if (s.type === "opening_dm" && trigger === "comment" && buttonAction(s) !== "next") return afterCheck ? "Sent right after, or when they reply" : "When they reply"; // someone who already followed hasn't answered yet
+  if (s.type === "opening_dm" && trigger === "comment" && !choices(s).some((c) => c.action === "next")) return afterCheck ? "Sent right after, or when they reply" : "When they reply"; // someone who already followed hasn't answered yet
   if (s.type === "follow_gate") return "Once they follow you";
   if (s.type === "ask_email") return "After they send their email";
   if (s.type === "newsletter_optin") return "After they answer";
   if (s.type === "delay") return `After ${s.seconds} second${s.seconds === 1 ? "" : "s"}`;
-  if (buttonAction(s) === "next") return `When they tap “${(s.type === "opening_dm" ? s.button_label : s.type === "message" ? s.link_label : "") || "the button"}”`;
+  const next = s.type === "opening_dm" || s.type === "message" ? choices(s).find((c) => c.action === "next") : undefined;
+  if (next) return `When they tap “${next.label || "the button"}”`;
   return "Sent right after";
 }
 

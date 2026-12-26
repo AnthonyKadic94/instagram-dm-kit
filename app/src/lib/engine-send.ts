@@ -3,7 +3,7 @@ import * as ig from "./instagram";
 import { appUrl } from "./email";
 import { fill } from "./variables";
 import { logMessage, pb, settings, track, vars } from "./engine-data";
-import type { Automation, Contact, Run } from "./types";
+import { choices, pathOf, splits, type Automation, type Contact, type Run, type Step } from "./types";
 
 /* Sending DMs. Everything sent is also saved for the inbox. */
 
@@ -23,7 +23,25 @@ export async function sendButtons(contact: Contact, text: string, buttons: ig.Bu
 }
 
 /** Tracked link for the button of the current step (see /r/[id]). */
-export const stepLink = (run: Run) => `${appUrl()}/r/${run.id}?s=${run.step_index}`;
+export const stepLink = (run: Run, key = "a") => `${appUrl()}/r/${run.id}?s=${run.step_index}${key === "a" ? "" : `&b=${key}`}`;
+
+/**
+ * The buttons of a message, ready to send. With one button that goes on, its tap is just "OPEN" or "NEXT"; with more of them it
+ * says which one (PICK.<path>), so an old button can never choose something in a later message.
+ */
+export function stepButtons(run: Run, automation: Automation, only: "OPEN" | "NEXT"): ig.Button[] {
+  const step = automation.steps[run.step_index];
+  return choices(step).flatMap((c): ig.Button[] => {
+    if (c.action === "link") return c.link_url || automation.resource_url ? [{ type: "web_url", title: c.label || "Open", url: stepLink(run, c.key) }] : [];
+    return [{ type: "postback", title: c.label || "Next", payload: pb(run.id, splits(step) ? `PICK.${pathOf(step, c.key)}` : only) }];
+  });
+}
+
+/** Instead of the buttons, when Instagram refuses them: what they can write back. */
+export function askInText(step: Step) {
+  const names = choices(step).filter((c) => c.action === "next").map((c, i) => `${i + 1}. ${c.label}`);
+  return names.length > 1 ? `Reply with a number:\n${names.join("\n")}` : 'Just reply "yes" here and I\'ll send it 👇';
+}
 
 /** Shortens text to a byte limit without breaking an emoji. */
 export function fitBytes(text: string, max: number) {

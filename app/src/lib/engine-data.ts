@@ -61,11 +61,11 @@ export async function loadRun(runId: string) {
   return { run: run as Run, automation: automation as Automation, contact: contact as Contact };
 }
 
-/** Moves a waiting run forward exactly once (protects against double taps / duplicate webhooks). */
-export async function claimAdvance(run: Run, extra: Record<string, unknown> = {}) {
+/** Moves a waiting run to step `to` (nextStep or afterChoice), exactly once (protects against double taps / duplicate webhooks). */
+export async function claimAdvance(run: Run, to: number, extra: Record<string, unknown> = {}) {
   const { data } = await db()
     .from("runs")
-    .update({ step_index: run.step_index + 1, status: "active", waiting_for: null, attempts: 0, updated_at: new Date().toISOString(), ...extra })
+    .update({ step_index: to, status: "active", waiting_for: null, attempts: 0, updated_at: new Date().toISOString(), ...extra })
     .eq("id", run.id)
     .eq("step_index", run.step_index)
     .eq("status", run.status)

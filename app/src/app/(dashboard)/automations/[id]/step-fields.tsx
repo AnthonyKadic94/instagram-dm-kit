@@ -2,7 +2,7 @@
 
 import { useRef, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { buttonAction, buttonLink, textLimit, textSize, type Automation, type Step } from "@/lib/types";
+import { buttonAction, buttonLink, BUTTONS_MAX, splits, textLimit, textSize, type Automation, type MoreButton, type Step } from "@/lib/types";
 import { unknownVars } from "@/lib/variables";
 import type { LibraryEntry } from "@/lib/library-items";
 import { ButtonText } from "@/components/button-text";
@@ -11,6 +11,7 @@ import { Segmented } from "@/components/segmented";
 import { LibraryLink } from "./library-link";
 import { Variables, type Variable } from "./variables";
 
+import { addButton, setButton, type WithButtons } from "./paths";
 import { buttonTooLong, STEP_INFO } from "./steps";
 
 /** The message, about as wide as in the chat, with its button next to it. Below each other when there is no room. */
@@ -24,7 +25,7 @@ const Beside = ({ children }: { children: ReactNode }) => (
 );
 
 /** The fields of one step. */
-export function StepFields({ variables, step, a, next, nextNumber, showEmail, ownsLink, asksEmail, linkLater, items, onItem, onLink, onChange }: { variables: Variable[]; step: Step; a: Automation; next?: Step; nextNumber: number; showEmail: boolean; ownsLink: boolean; asksEmail: boolean; linkLater: boolean; items: LibraryEntry[]; onItem: (i: LibraryEntry) => void; onLink: (v: string) => void; onChange: (p: Partial<Step>) => void }) {
+export function StepFields({ variables, step, a, next, nextNumber, showEmail, ownsLink, asksEmail, linkLater, items, onItem, onLink, onChange, onRemoveButton }: { variables: Variable[]; step: Step; a: Automation; next?: Step; nextNumber: number; showEmail: boolean; ownsLink: boolean; asksEmail: boolean; linkLater: boolean; items: LibraryEntry[]; onItem: (i: LibraryEntry) => void; onLink: (v: string) => void; onChange: (p: Partial<Step>) => void; /** Also asks about the messages below that button. */ onRemoveButton: (key: string) => void }) {
   const wrong = unknownVars(Object.entries(step).filter(([k, v]) => typeof v === "string" && /text$|reply$/.test(k)).map(([, v]) => v).join("\n"));
   const typos = !!wrong.length && <p role="status" className="text-[13px] text-red">{wrong.join(", ")} {wrong.length === 1 ? "isn't a variable, so it is" : "aren't variables, so they are"} left out. Pick one below.</p>;
   /** Big message box with a live count. Never blocks or changes what is typed (so undo always works); over the limit it turns red. */
@@ -87,12 +88,20 @@ export function StepFields({ variables, step, a, next, nextNumber, showEmail, ow
   // Too much text for a button: the switch slides off by itself, and back on once the text fits again.
   const tooLong = buttonTooLong(step);
   const shown = action !== "none" && !tooLong;
+  const more = step.type === "opening_dm" || step.type === "message" ? step.more_buttons ?? [] : [];
+  const setMore = (key: string, patch: Partial<MoreButton>) => onChange({ more_buttons: setButton(step as WithButtons, key, patch).more_buttons } as Partial<Step>);
+  const head = (n: number, key: string) => (
+    <div className="flex items-center justify-between text-[14px] font-semibold">
+      Button {n}
+      <button type="button" aria-label={`Remove button ${n}`} className="btn-danger h-8 w-8 !p-0" onClick={() => onRemoveButton(key)}>✕</button>
+    </div>
+  );
   /** Switch: button on/off. Only when on: the text on it, and what a tap does. */
   const button = (labelKey: "button_label" | "link_label") => (
     <div className="inset p-4">
       <label className="flex cursor-pointer items-center justify-between gap-3 text-[15px] font-medium">
         <span>
-          Add a button
+          {more.length ? "Buttons" : "Add a button"}
           {tooLong && <span className="block text-[13px] font-normal text-muted">Off: the text is over {textLimit(true)} characters. It turns back on when you shorten it.</span>}
         </span>
         <input type="checkbox" role="switch" className="switch" checked={shown} onChange={(e) => {
@@ -105,6 +114,7 @@ export function StepFields({ variables, step, a, next, nextNumber, showEmail, ow
         {shown && (
           <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ height: { type: "spring", stiffness: 260, damping: 30 }, opacity: { duration: 0.2 } }} className="overflow-hidden">
             <div className="space-y-4 pt-4">
+              {more.length > 0 && head(1, "a")}
               <ButtonText label="Text on the button" className="!bg-tint/80" placeholder={action === "link" ? "🤖 AI agent guide" : "Send it to me"} value={label} onChange={(v) => onChange({ [labelKey]: v } as Partial<Step>)} />
               <div>
                 <div className="label">When they tap it</div>
@@ -112,8 +122,25 @@ export function StepFields({ variables, step, a, next, nextNumber, showEmail, ow
               </div>
               {action === "link" && linkField()}
               {(action !== "link" || noteBelow(buttonLink(step, a))) && <p className="text-[13px] text-muted">
-                {action === "link" ? noteBelow(buttonLink(step, a)) : next ? <>Continues with <span className="font-medium text-ink">{nextNumber}. {STEP_INFO[next.type].label}</span></> : "There is no next message yet."}
+                {action === "link" ? noteBelow(buttonLink(step, a)) : splits(step) ? "Has its own messages, below this card." : next ? <>Continues with <span className="font-medium text-ink">{nextNumber}. {STEP_INFO[next.type].label}</span></> : "There is no next message yet."}
               </p>}
+              {more.map((b, n) => (
+                <div key={b.key} className="space-y-4 border-t border-ink/10 pt-4">
+                  {head(n + 2, b.key)}
+                  <ButtonText label="Text on the button" className="!bg-tint/80" placeholder="No thanks" value={b.label} onChange={(v) => setMore(b.key, { label: v })} />
+                  <div>
+                    <div className="label">When they tap it</div>
+                    <Segmented small label={`When they tap button ${n + 2}`} value={b.action} onChange={(v) => setMore(b.key, { action: v })} options={[{ id: "link", label: "Open a link" }, { id: "next", label: "Send the next message" }]} />
+                  </div>
+                  {b.action === "link" ? (
+                    <div>
+                      <span className="label">Link to open{a.resource_url ? " (empty = the same link as above)" : ""}</span>
+                      <LibraryLink className="input !bg-tint/80" placeholder={a.resource_url || "https://…"} value={b.link_url || ""} items={items} onItem={onItem} onChange={(v, item) => setMore(b.key, { link_url: v, ...(item && !b.label ? { label: item.button_label } : {}) })} />
+                    </div>
+                  ) : splits(step) && <p className="text-[13px] text-muted">Has its own messages, below this card.</p>}
+                </div>
+              ))}
+              {more.length < BUTTONS_MAX - 1 && <button type="button" className="btn btn-sm bg-tint/80" onClick={() => onChange({ more_buttons: addButton(step as WithButtons).more_buttons } as Partial<Step>)}>+ Add another button</button>}
             </div>
           </motion.div>
         )}
@@ -141,17 +168,17 @@ export function StepFields({ variables, step, a, next, nextNumber, showEmail, ow
       );
     case "follow_gate":
       return (
-        <div className="grid md:grid-cols-2 gap-3">
+        <div className="@container"><div className="grid gap-3 @xl:grid-cols-2">
           {text("text", "Message when not following")}
           {text("still_not_following_text", "Message when they tap but still don't follow")}
           {buttonText("profile_button_label", "Profile button")}
           {buttonText("confirm_button_label", "Re-check button")}
-          <div className="space-y-2 md:col-span-2">{typos}<Variables options={variables} /></div>
-        </div>
+          <div className="space-y-2 @xl:col-span-2">{typos}<Variables options={variables} /></div>
+        </div></div>
       );
     case "ask_email":
       return (
-        <div className="grid md:grid-cols-2 gap-3">
+        <div className="@container"><div className="grid gap-3 @xl:grid-cols-2">
           {text("text", "Question")}
           {text("invalid_text", "If the email is invalid")}
           {text("confirm_text", "After a valid email", 1)}
@@ -161,8 +188,8 @@ export function StepFields({ variables, step, a, next, nextNumber, showEmail, ow
             </label>
             {step.allow_skip && <div className="flex-1">{buttonText("skip_label", "Skip button")}</div>}
           </div>
-          <div className="space-y-2 md:col-span-2">{typos}<Variables options={variables} /></div>
-        </div>
+          <div className="space-y-2 @xl:col-span-2">{typos}<Variables options={variables} /></div>
+        </div></div>
       );
     case "deliver":
       return (
@@ -184,9 +211,13 @@ export function StepFields({ variables, step, a, next, nextNumber, showEmail, ow
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3">{buttonText("yes_label", "Yes button")}{buttonText("no_label", "No button")}</div>
             {text("no_reply", "Reply after No", 1)}
+            <label className="inset flex cursor-pointer items-center justify-between gap-3 p-4 text-[15px] font-medium">
+              <span>Own messages for each answer<span className="block text-[13px] font-normal text-muted">Yes and No each get their own next messages.</span></span>
+              <input type="checkbox" role="switch" className="switch" checked={!!step.split} onChange={(e) => onChange({ split: e.target.checked })} />
+            </label>
             {text("yes_reply", asksEmail ? "Reply after Yes, if you have their email" : "Reply after Yes", 1)}
           </div>
-          {asksEmail && <p className="text-[13px] text-muted @xl:col-span-2">Yes: you ask for their email. No: they skip that{linkLater ? " and still get the link" : ""}.</p>}
+          {asksEmail && !step.split && <p className="text-[13px] text-muted @xl:col-span-2">Yes: you ask for their email. No: they skip that{linkLater ? " and still get the link" : ""}.</p>}
         </SideBySide>
       );
     case "message":

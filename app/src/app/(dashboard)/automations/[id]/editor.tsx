@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useTransition, type ReactNode } from "reac
 import { flushSync } from "react-dom";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { buttonAction, directSteps, EMAIL_TEXTS, flowProblems, mediaIds, missingPermission, needsReel, NO_REEL, opensWithLink, REEL_FIRST, type Automation, type Step, type StepType } from "@/lib/types";
+import { buttonAction, choices, directSteps, EMAIL_TEXTS, flowProblems, hasLink, mediaIds, missingPermission, needsReel, nextStep, NO_REEL, opensWithLink, pathOf, REEL_FIRST, splits, stepsAfter, type Automation, type Step, type StepType } from "@/lib/types";
 import { MISSING, missingSetup } from "@/lib/details";
 import type { IgMedia } from "@/lib/instagram";
 import type { LibraryEntry } from "@/lib/library-items";
@@ -25,10 +25,17 @@ import { FILL_AREA, Variables, type Variable } from "./variables";
 import { useEdits, useUnsavedGuard } from "./unsaved-guard";
 import { ReplyPills, withDraft } from "./reply-pills";
 import { StepFields } from "./step-fields";
-import { between, buttonTooLong, deliveryOf, EMAIL_STEPS, lateFollowCheck, newStep, STEP_INFO, withFollowCheck, type Delivery } from "./steps";
+import { Flow } from "./flow";
+import { append, below, lost, removeButton, sameLine, splitAnswers, tidy, without } from "./paths";
+import { buttonTooLong, deliveryOf, EMAIL_STEPS, lateFollowCheck, newStep, STEP_INFO, withFollowCheck, type Delivery } from "./steps";
 
 export default function Editor({ initial, media, mediaError, ready, library, results }: { initial: Automation; media: IgMedia[]; mediaError: string | null; /** What is filled in under Settings. */ ready: { details: boolean; sender: boolean }; library: LibraryEntry[]; /** Null while it is new. */ results: ReactNode }) {
-  const [a, setA] = useState<Automation>(initial);
+  const [begun] = useState<Automation>(() => ({ ...initial, steps: tidy(initial.steps) })); // every message gets its id
+  const [a, setA] = useState(begun);
+  // A saved automation opens as an overview; tap a card to change it.
+  const [opened, setOpened] = useState<Set<string>>(() => new Set(initial.id ? [] : begun.steps.map((s) => s.id!)));
+  /** A change that would also take away the messages below a button: that is asked first. */
+  const [askLost, setAskLost] = useState<{ steps: Step[]; count: number } | null>(null);
   const [keywords, setKeywords] = useState(initial.keywords.join(", "));
   const [error, setError] = useState<string | null>(null);
   const { saved, changed, begin } = useEdits();
@@ -49,11 +56,11 @@ export default function Editor({ initial, media, mediaError, ready, library, res
   const [replyDraft, setReplyDraft] = useState("");
   const [delivery, setDelivery] = useState<Delivery>(deliveryOf(initial.steps));
   // What a switch between "direct" and "email" took out, so switching back restores it.
-  const parked = useRef<{ email: Step[]; deliver?: Step; opening?: Step; openingWasLink: boolean }>({ email: [], openingWasLink: false });
+  const parked = useRef<{ /** The steps before and after the last switch: switching straight back restores them exactly. */ before?: Step[]; after?: string; email: Step[]; deliver?: Step; opening?: Step; openingWasLink: boolean }>({ email: [], openingWasLink: false });
   const [pending, start] = useTransition();
   // "Discard changes" goes back to what was saved last; "Undo" brings the edits back.
   type Edits = { a: Automation; keywords: string; replyDraft: string; delivery: Delivery };
-  const [lastSaved, setLastSaved] = useState<Edits>({ a: initial, keywords: initial.keywords.join(", "), replyDraft: "", delivery: deliveryOf(initial.steps) });
+  const [lastSaved, setLastSaved] = useState<Edits>({ a: begun, keywords: initial.keywords.join(", "), replyDraft: "", delivery: deliveryOf(initial.steps) });
   const [discarded, setDiscarded] = useState<Edits | null>(null);
   useEffect(() => {
     if (!discarded) return;
@@ -66,12 +73,27 @@ export default function Editor({ initial, media, mediaError, ready, library, res
     setA((p) => ({ ...p, [k]: v }));
     changed();
   };
-  const setStep = (i: number, patch: Partial<Step>) => set("steps", a.steps.map((s, j) => (j === i ? ({ ...s, ...patch } as Step) : s)));
-  const move = (i: number, d: number) => {
-    const s = [...a.steps];
-    const [x] = s.splice(i, 1);
-    s.splice(i + d, 0, x);
-    set("steps", s);
+  const putSteps = (steps: Step[]) => {
+    const fresh = steps.filter((s) => !a.steps.some((x) => x.id === s.id));
+    if (fresh.length === 1) setOpened((o) => new Set(o).add(fresh[0].id!)); // a new message opens at once
+    set("steps", steps);
+  };
+  /** Puts every message in its place first; asks when some would get lost. */
+  const setSteps = (all: Step[], steps = tidy(all)) => {
+    const count = lost(all, steps);
+    if (count) setAskLost({ steps, count });
+    else putSteps(steps);
+  };
+  const setStep = (i: number, patch: Partial<Step>) => setSteps("split" in patch && patch.split ? splitAnswers(a.steps, i) : a.steps.map((s, j) => (j === i ? ({ ...s, ...patch } as Step) : s)));
+  const remove = async (i: number, el: HTMLElement | null) => {
+    const steps = without(a.steps, i);
+    const count = below(a.steps, i);
+    if (count) return setAskLost({ steps, count });
+    const undo = await foldAway(el);
+    // The next message can take over this element, so the fold ends in the same moment it is removed.
+    flushSync(() => setA((p) => ({ ...p, steps })));
+    undo();
+    changed();
   };
 
   const show = (e: Edits) => {
@@ -95,7 +117,17 @@ export default function Editor({ initial, media, mediaError, ready, library, res
 
   function switchDelivery(to: Delivery) {
     if (to === delivery) return;
-    let steps = [...a.steps];
+    const before = a.steps;
+    if (parked.current.before && parked.current.after === JSON.stringify(before)) {
+      const back = parked.current.before;
+      parked.current = { ...parked.current, before, after: JSON.stringify(back) };
+      if (to === "email") setTellConsent(true);
+      setDelivery(to);
+      return set("steps", back);
+    }
+    // Who said no goes on without the email question, so those messages stay.
+    const question = before.find((s) => s.type === "newsletter_optin" && s.split);
+    let steps = before.map((s) => (to === "direct" && question && s.in === pathOf(question, "no") ? ({ ...s, in: question.in } as Step) : s));
     const first = steps.find((s) => s.type === "opening_dm"); // a follow check can come before it
     const swapFirst = (to: Step) => { steps = steps.map((s) => (s === first ? to : s)); };
     const p = parked.current;
@@ -118,8 +150,10 @@ export default function Editor({ initial, media, mediaError, ready, library, res
       // First permission, then the address. Whatever was there before the switch comes back in its own order.
       const email = p.email.some((s) => s.type === "ask_email") ? p.email : [newStep("newsletter_optin"), newStep("ask_email")];
       const upToAsk = email.findIndex((s) => s.type === "ask_email") + 1;
-      steps.splice(steps.findIndex((s) => s.type === "deliver"), 0, ...email.slice(0, upToAsk));
-      steps.push(...email.slice(upToAsk));
+      const link = steps.findIndex((s) => s.type === "deliver");
+      const same = (s: Step) => ({ ...s, in: steps[link].in }) as Step; // on the same path as the link
+      const [ask, later] = [email.slice(0, upToAsk).map(same), email.slice(upToAsk).map(same)];
+      steps = [...steps.slice(0, link), ...ask, ...steps.slice(link), ...later];
     } else {
       p.email = steps.filter((s) => EMAIL_STEPS.includes(s.type));
       steps = steps.filter((s) => !EMAIL_STEPS.includes(s.type)).map((s) => (s.type === "deliver" ? { ...s, send_email: false } : s));
@@ -131,6 +165,9 @@ export default function Editor({ initial, media, mediaError, ready, library, res
       if (p.opening && example) swapFirst(p.opening);
       else if (p.openingWasLink && first?.type === "opening_dm") swapFirst({ ...first, button_action: "link" });
     }
+    steps = tidy(steps);
+    p.before = before;
+    p.after = JSON.stringify(steps);
     setDelivery(to);
     set("steps", steps);
   }
@@ -199,7 +236,7 @@ export default function Editor({ initial, media, mediaError, ready, library, res
     { code: "last_name", label: "Last name" },
     { code: "name", label: "Full name" },
     { code: "username", label: "Username" },
-    ...(a.steps.slice(0, i).some((s) => s.type === "ask_email") ? [{ code: "email", label: "Email address" }] : []),
+    ...(sameLine(a.steps, a.steps[i]?.in).some((s) => s.type === "ask_email" && a.steps.indexOf(s) < i) ? [{ code: "email", label: "Email address" }] : []),
     ...(delivery === "email" || usesName ? [{ code: "resource_title", label: "Name of the file or link" }] : []),
   ];
   // "Also email it" belongs to the message that sends the link; it is shown in part 2, where the email itself is written.
@@ -208,23 +245,32 @@ export default function Editor({ initial, media, mediaError, ready, library, res
   const linkFirst = opensWithLink(a);
   const askFirst = missingPermission(a.steps);
   const addable = (Object.keys(STEP_INFO) as StepType[]).filter((t) => (t !== "newsletter_optin" || askFirst >= 0 || delivery === "email") && (t !== "ask_email" || !a.steps.some((s) => s.type === "ask_email")) && (t !== "follow_gate" || !a.steps.some((s) => s.type === "follow_gate")) && (t !== "opening_dm" || !a.steps.some((s) => s.type === "opening_dm")));
-  const addPermission = () => set("steps", [...a.steps.slice(0, askFirst), newStep("newsletter_optin"), ...a.steps.slice(askFirst)]);
+  const addPermission = () => setSteps([...a.steps.slice(0, askFirst), { ...newStep("newsletter_optin"), in: a.steps[askFirst].in } as Step, ...a.steps.slice(askFirst)]);
+  /** On the path of a button: no second email question, follow check or permission for the same person, and never a second first message. */
+  const addableOn = (path?: string): StepType[] => {
+    const has = new Set(sameLine(a.steps, path).map((s) => s.type));
+    return (Object.keys(STEP_INFO) as StepType[]).filter((t) => t !== "opening_dm" && !(["ask_email", "follow_gate", "newsletter_optin"].includes(t) && has.has(t)) && (t !== "newsletter_optin" || has.has("ask_email") || delivery === "email"));
+  };
+  const addOn = (t: StepType, path?: string) => {
+    if (t === "ask_email" && delivery === "direct") setTellConsent(true);
+    putSteps(append(a.steps, t === "deliver" && delivery === "direct" ? ({ ...newStep(t), send_email: false } as Step) : newStep(t), path));
+  };
   const lateCheck = lateFollowCheck(a.steps);
-  const placeFollowCheck = () => { changed(); setA((p) => ({ ...p, steps: withFollowCheck(p.steps) })); };
+  const placeFollowCheck = () => putSteps(tidy(withFollowCheck(a.steps)));
   const addStep = (t: StepType) => {
     if (t === "follow_gate") return placeFollowCheck();
     // Straight in the DM: before the link it is the email flow of part 2, after the link it just comes next (permission first).
     if (t === "ask_email" && delivery === "direct") {
       if (firstLink < 0) return switchDelivery("email");
       setTellConsent(true);
-      return set("steps", [...a.steps, ...(a.steps.some((s) => s.type === "newsletter_optin") ? [] : [newStep("newsletter_optin")]), newStep(t)]);
+      return setSteps([...a.steps, ...(a.steps.some((s) => s.type === "newsletter_optin") ? [] : [newStep("newsletter_optin")]), newStep(t)]);
     }
-    return t === "newsletter_optin" && askFirst >= 0 ? addPermission() : set("steps", t === "opening_dm" ? (a.steps[0]?.type === "follow_gate" ? [a.steps[0], newStep(t), ...a.steps.slice(1)] : [newStep(t), ...a.steps]) : [...a.steps, t === "deliver" && delivery === "direct" ? ({ ...newStep(t), send_email: false } as Step) : newStep(t)]);
+    return t === "newsletter_optin" && askFirst >= 0 ? addPermission() : setSteps(t === "opening_dm" ? (a.steps[0]?.type === "follow_gate" ? [a.steps[0], newStep(t), ...a.steps.slice(1)] : [newStep(t), ...a.steps]) : [...a.steps, t === "deliver" && delivery === "direct" ? ({ ...newStep(t), send_email: false } as Step) : newStep(t)]);
   };
 
   const fields = (i: number) => (
     <div {...FILL_AREA}>
-      <StepFields variables={variables(i)} step={a.steps[i]} a={a} next={a.steps[i + 1]} nextNumber={i + 2} showEmail={delivery === "email"} ownsLink={i === firstLink} asksEmail={a.steps.slice(i + 1).some((x) => x.type === "ask_email")} linkLater={a.steps.slice(i + 1).some((x) => buttonAction(x) === "link")} items={items} onItem={(x) => setItems((l) => [x, ...l.filter((y) => y.id !== x.id)])} onLink={(v) => set("resource_url", v)} onChange={(p) => setStep(i, p)} />
+      <StepFields variables={variables(i)} step={a.steps[i]} a={a} next={a.steps[nextStep(a.steps, i)]} nextNumber={nextStep(a.steps, i) + 1} showEmail={delivery === "email"} ownsLink={i === firstLink} asksEmail={stepsAfter(a.steps, i).some((x) => x.type === "ask_email")} linkLater={stepsAfter(a.steps, i).some(hasLink)} items={items} onItem={(x) => setItems((l) => [x, ...l.filter((y) => y.id !== x.id)])} onLink={(v) => set("resource_url", v)} onChange={(p) => setStep(i, p)} onRemoveButton={(key) => setSteps(a.steps, removeButton(a.steps, i, key))} />
     </div>
   );
   const trouble = (i: number) => problems.filter((p) => p.step === i).map((p) => (
@@ -236,13 +282,43 @@ export default function Editor({ initial, media, mediaError, ready, library, res
     </p>
   ));
 
+  const body = (i: number) => {
+    const s = a.steps[i];
+    return (
+      <>
+        {s.type === "opening_dm" && a.trigger_type !== "comment" && choices(s).length === 1 && buttonAction(s) === "next" && (
+          <p className="mb-3 rounded-2xl bg-orange/15 px-4 py-3 text-sm">With this trigger the person already messaged you, so this first message is skipped and the next one is sent right away.</p>
+        )}
+        {s.type === "follow_gate" && (
+          // Instagram only tells if someone follows once they have messaged the owner.
+          <p className="-mt-1 mb-4 text-[14px] text-muted">Only sent to people who don&apos;t follow you yet{i === 0 && a.trigger_type === "comment" ? ", or who never messaged you: Instagram can't tell us then." : "."}</p>
+        )}
+        {fields(i)}
+        {i === askFirst && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-orange/15 px-4 py-3 text-sm">
+            <span className="min-w-0 flex-1 basis-60">You may only send newsletters to people who said yes. Ask for permission first.</span>
+            <button type="button" className="btn btn-sm bg-tint/70" onClick={addPermission}>Add the question</button>
+          </div>
+        )}
+        {i === lateCheck && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-orange/15 px-4 py-3 text-sm">
+            <span className="min-w-0 flex-1 basis-60">The link is sent before this check, so everyone gets it.</span>
+            <button type="button" className="btn btn-sm bg-tint/70" onClick={placeFollowCheck}>Check first</button>
+          </div>
+        )}
+        {trouble(i)}
+      </>
+    );
+  };
+  const allOpen = a.steps.length > 0 && a.steps.every((s) => opened.has(s.id!));
+
   const blocked = tried && !!first; // gone as soon as it is solved
   // Offered once nothing is missing any more. It never goes live by itself.
   const canTurnOn = !a.active && !first && !problems.length && (a.match_mode === "any" || !!keywords.trim());
   const saveLabel = draft && !a.active ? "Save draft" : "Save";
 
   return (
-    <div className="mx-auto max-w-[1040px] space-y-10 pb-44">
+    <div className="mx-auto max-w-[1400px] space-y-10 pb-44">
       <div className="space-y-5">
       <LinkButton href="/automations" className="card inline-flex h-10 items-center gap-1 !rounded-full pl-2.5 pr-4 text-[15px] font-medium transition active:scale-95">
         <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M15 18l-6-6 6-6" /></svg>
@@ -387,62 +463,19 @@ export default function Editor({ initial, media, mediaError, ready, library, res
       </section>
 
       {/* ---------------- steps */}
-      <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_320px]">
-      <section className="min-w-0 space-y-5">
-        <h2 className="card-title px-1">3. Conversation flow</h2>
-        {a.steps.map((s, i) => (
-          <div key={i} data-step className="space-y-5">
-          <div className="card p-5 md:p-6">
-            <div className="mb-4">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex min-w-0 items-center gap-3">
-                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-fill text-lg">{STEP_INFO[s.type].icon}</span>
-                  <div className="min-w-0 text-[16px] font-semibold" title={STEP_INFO[s.type].help}>
-                    <span className="mr-1 text-muted">{i + 1}.</span>
-                    {STEP_INFO[s.type].label}
-                  </div>
-              </div>
-              <div className="flex shrink-0 gap-1">
-                <button type="button" aria-label="Move up" className="btn h-9 w-9 !p-0" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
-                <button type="button" aria-label="Move down" className="btn h-9 w-9 !p-0" disabled={i === a.steps.length - 1} onClick={() => move(i, 1)}>↓</button>
-                <button type="button" aria-label="Remove step" className="btn-danger h-9 w-9 !p-0" onClick={async (e) => {
-                  const undo = await foldAway(e.currentTarget.closest<HTMLElement>("[data-step]"));
-                  // The next message takes over this element, so the fold ends in the same moment it is removed.
-                  flushSync(() => setA((p) => ({ ...p, steps: p.steps.filter((x) => x !== s) })));
-                  undo();
-                  changed();
-                }}>✕</button>
-              </div>
-            </div>
-            </div>
-            {s.type === "opening_dm" && a.trigger_type !== "comment" && buttonAction(s) === "next" && (
-              <p className="mb-3 rounded-2xl bg-orange/15 px-4 py-3 text-sm">With this trigger the person already messaged you, so this first message is skipped and the next one is sent right away.</p>
-            )}
-            {s.type === "follow_gate" && (
-              // Instagram only tells if someone follows once they have messaged the owner.
-              <p className="-mt-1 mb-4 text-[14px] text-muted">Only sent to people who don&apos;t follow you yet{i === 0 && a.trigger_type === "comment" ? ", or who never messaged you: Instagram can't tell us then." : "."}</p>
-            )}
-            {fields(i)}
-            {i === askFirst && (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-orange/15 px-4 py-3 text-sm">
-                <span className="min-w-0 flex-1 basis-60">You may only send newsletters to people who said yes. Ask for permission first.</span>
-                <button type="button" className="btn btn-sm bg-tint/70" onClick={addPermission}>Add the question</button>
-              </div>
-            )}
-            {i === lateCheck && (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-orange/15 px-4 py-3 text-sm">
-                <span className="min-w-0 flex-1 basis-60">The link is sent before this check, so everyone gets it.</span>
-                <button type="button" className="btn btn-sm bg-tint/70" onClick={placeFollowCheck}>Check first</button>
-              </div>
-            )}
-            {trouble(i)}
-          </div>
-          <div className="flex items-center justify-center gap-2 text-[13px] font-medium text-muted">
-            {i < a.steps.length - 1 ? <><span aria-hidden>↓</span> {between(s, a.trigger_type, a.steps[i - 1]?.type === "follow_gate")}</> : "End of the conversation"}
-          </div>
-          </div>
-        ))}
+      <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[minmax(0,1fr)_330px]">
+      <section className="min-w-0 space-y-3">
+        <div className="mb-5 flex min-h-9 items-center justify-between gap-3 px-1">
+          <h2 className="card-title">3. Conversation flow</h2>
+          {a.steps.length > 1 && <button type="button" className="btn btn-sm" onClick={() => setOpened(new Set(allOpen ? [] : a.steps.map((s) => s.id!)))}>{allOpen ? "Close all" : "Open all"}</button>}
+        </div>
+        <Flow
+          steps={a.steps} trigger={a.trigger_type} opened={opened} body={body} problem={(i) => problems.find((p) => p.step === i)?.message ?? (i === askFirst ? "Ask for permission to email first." : undefined)}
+          onToggle={(id) => setOpened((o) => { const n = new Set(o); if (!n.delete(id)) n.add(id); return n; })}
+          onSteps={(steps) => set("steps", steps)} onRemove={remove} addable={addableOn} onAdd={addOn}
+        />
         {linkFirst && a.steps.length === 1 && <p className="text-center text-[13px] text-muted">What you add here is sent once they reply, within 24 hours.</p>}
+        {a.steps.some((s) => !s.in && splits(s)) && <p className="pt-2 text-[13px] font-medium text-muted">Add a message for everyone, after these paths:</p>}
         <div className="flex flex-wrap gap-2">
           {addable.map((t) => (
             <button key={t} type="button" className="btn btn-sm bg-tint/60" onClick={() => addStep(t)}>
@@ -491,6 +524,10 @@ export default function Editor({ initial, media, mediaError, ready, library, res
         </button>
         <button type="button" className="btn-danger" disabled={pending} onClick={() => guard.exit && guard.leave(guard.exit)}>Leave without saving</button>
         <button type="button" className="btn" disabled={pending} onClick={guard.stay}>Keep editing</button>
+      </Popup>
+      <Popup open={!!askLost} onCancel={() => setAskLost(null)} title={askLost?.count === 1 ? "Remove 1 message too?" : `Remove ${askLost?.count ?? 0} messages too?`} text={`${askLost?.count === 1 ? "The message" : "The messages"} on the path below will be removed as well.`}>
+        <button type="button" className="btn-danger" onClick={() => { if (askLost) set("steps", askLost.steps); setAskLost(null); }}>Remove</button>
+        <button type="button" autoFocus className="btn" onClick={() => setAskLost(null)}>Keep</button>
       </Popup>
       <Popup open={tellConsent} onCancel={() => setTellConsent(false)} title="Ask for consent first" text={`An email address is personal data. Under European privacy law (GDPR), you may only send newsletters to people who clearly said yes. ${askFirst < 0 ? "Your automation asks that, before it asks for their email." : "Your automation doesn’t ask that yet: add the question."}`}>
         <p className="mb-2 text-[14px] text-muted">In the question, say what you will send and how often, and that they can unsubscribe at any time. Also add a link to your <a href="/privacy" target="_blank" className="link">privacy page</a>.</p>

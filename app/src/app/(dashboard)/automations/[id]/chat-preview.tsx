@@ -3,9 +3,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import john from "./john-doe.jpg";
 import { fill as fillIn, personVars } from "@/lib/variables";
-import { buttonAction, buttonLink, textLimit, textSize, type Automation, type Step } from "@/lib/types";
+import { afterChoice, buttonAction, choices, hasLink, nextStep, pathChoices, splits, stepsAfter, textLimit, textSize, type Automation, type Step } from "@/lib/types";
 import { Segmented } from "@/components/segmented";
-import { answersUntil, PERSON, play, type Answer, type Button, type Item } from "./play";
+import { answersUntil, buttonsOf, PERSON, play, type Answer, type Button, type Item } from "./play";
 
 // The example person (PERSON) doesn't exist: his face is made with AI.
 
@@ -18,9 +18,15 @@ function conversation(a: Automation, host: (url: string | null) => string, follo
   const out: Item[] = [];
   const comment = a.trigger_type === "comment";
   const note = (text: string) => out.push({ kind: "note", text });
-  for (let i = 0; i < a.steps.length; i++) {
+  /** Only one path fits in one chat: the first. The other buttons are there to tap. */
+  const others = (s: Step) => {
+    const rest = pathChoices(s).slice(1).map((c) => `“${c.label || "Button"}”`);
+    if (rest.length) note(`Tap ${rest.join(" or ")} above to see the other ${rest.length === 1 ? "path" : "paths"}`);
+  };
+  for (let i = 0; i < a.steps.length; i = pathChoices(a.steps[i]).length ? afterChoice(a.steps, i, pathChoices(a.steps[i])[0].key) : nextStep(a.steps, i)) {
     const s: Step = a.steps[i];
-    const last = i === a.steps.length - 1;
+    const later = stepsAfter(a.steps, i);
+    const last = !later.length;
     const vars: Record<string, string> = {
       ...personVars(PERSON),
       email: PERSON.email,
@@ -34,16 +40,18 @@ function conversation(a: Automation, host: (url: string | null) => string, follo
     const newPerson = comment && i === 0 && "text" in s && /\{((first|last)_)?name\}/i.test(s.text);
 
     if (s.type === "opening_dm" || s.type === "message") {
-      let action = buttonAction(s);
-      if (s.type === "opening_dm" && !comment && action === "next") continue; // skipped: they already wrote to us
-      if (action !== "none" && textSize(s.text, true) > textLimit(true)) action = "none"; // same as the switch in the editor
-      const label = (s.type === "opening_dm" ? s.button_label : s.link_label) || "Button";
-      say(s.text, action === "none" ? undefined : [action === "link" ? link(label, i) : go(label)]);
+      const list = choices(s);
+      if (s.type === "opening_dm" && !comment && list.length === 1 && list[0].action === "next") continue; // skipped: they already wrote to us
+      const fits = textSize(s.text, true) <= textLimit(true); // too long for buttons: same as the switch in the editor
+      const buttons = fits ? buttonsOf(s, i).map((b) => ({ ...b, label: b.label || "Button" })) : [];
+      say(s.text, buttons.length ? buttons : undefined);
       if (newPerson) note(/\{(first_)?name\}/i.test(s.text) ? "Someone new sees their username instead of their name" : "For someone new the last name stays empty");
-      if (action === "link") note(`“${label}” opens ${host(buttonLink(s, a))}`);
+      for (const b of buttons) if (b.answer.do === "link") note(`“${b.label}” opens ${host(list.find((c) => c.key === (b.answer as { key?: string }).key)?.link_url || a.resource_url || null)}`);
       if (last) continue;
-      if (action === "next") note(`They tap “${label}”`);
+      const tap = buttons.find((b) => b.answer.do !== "link");
+      if (tap) note(`They tap “${tap.label}”`);
       else if (s.type === "opening_dm" && comment && a.steps[i - 1]?.type !== "follow_gate") note("As soon as they reply");
+      others(s);
     } else if (s.type === "deliver") {
       say(s.text, a.resource_url ? [link(s.button_label || "Button", i)] : undefined);
       if (a.resource_url) note(`“${s.button_label || "Button"}” opens ${host(a.resource_url)}`);
@@ -63,7 +71,8 @@ function conversation(a: Automation, host: (url: string | null) => string, follo
     } else if (s.type === "newsletter_optin") {
       say(s.text, [go(s.yes_label), no(s.no_label)]);
       out.push({ kind: "theirs", text: s.yes_label });
-      if (a.steps.slice(i + 1).some((x) => x.type === "ask_email")) note(`“${s.no_label}” skips the email${a.steps.slice(i + 1).some((x) => buttonAction(x) === "link") ? " and gets the link" : ""}`);
+      if (splits(s)) { if (s.yes_reply && !stepsAfter(a.steps, i, "yes").some((x) => x.type === "ask_email")) say(s.yes_reply); others(s); }
+      else if (later.some((x) => x.type === "ask_email")) note(`“${s.no_label}” skips the email${later.some(hasLink) ? " and gets the link" : ""}`);
       else if (s.yes_reply) say(s.yes_reply);
     } else if (s.type === "delay") {
       note(s.seconds < 60 ? `${s.seconds} second${s.seconds === 1 ? "" : "s"} later` : `${+(s.seconds / 60).toFixed(1)} min later`);
@@ -95,7 +104,7 @@ export function ChatPreview({ a, names, keyword }: { a: Automation; names: Recor
   const checks = a.steps.some((s) => s.type === "follow_gate");
   const follows = checks && follower;
   // What John did so far; null = the whole conversation is shown. Other steps make another conversation, so then it starts again.
-  const flow = JSON.stringify([a.trigger_type, a.steps.map((s) => [s.type, buttonAction(s)])]);
+  const flow = JSON.stringify([a.trigger_type, a.steps.map((s) => [s.id, s.in, s.type, buttonAction(s), pathChoices(s).map((c) => c.key)])]);
   const [tried, setTried] = useState<{ flow: string; answers: Answer[] } | null>(null);
   const answers = tried && (tried.flow === flow ? tried.answers : []);
   const played = answers && play(a, follows, answers, host, keyword);

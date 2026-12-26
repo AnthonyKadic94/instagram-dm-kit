@@ -66,15 +66,18 @@ export default async function AutomationPage(props: PageProps<"/automations/[id]
       cooldown_hours: 24,
     } as Automation);
 
-  const ready = Promise.all([ownerDetails(db()), senderReady()]).then(([d, sender]) => ({ details: complete(d), sender }));
+  const [ready, { count }] = await Promise.all([
+    Promise.all([ownerDetails(db()), senderReady()]).then(([d, sender]) => ({ details: complete(d), sender })),
+    automation ? db().from("events").select("id", { count: "exact", head: true }).eq("automation_id", automation.id).eq("type", "keyword_matched") : { count: 0 },
+  ]);
 
-  // Loads alongside: the editor doesn't wait for the results.
-  const results = automation && (
+  // Only once it has run. Loads alongside: the editor doesn't wait for the results.
+  const results = automation && !!count && (
     <Suspense fallback={<div className="card mx-auto flex h-96 max-w-3xl items-center justify-center text-muted" role="status" aria-label="Loading the results"><span className="spinner" /></div>}>
       <ResultsView a={automation} />
     </Suspense>
   );
-  return <Editor initial={initial} media={media} mediaError={mediaError} ready={await ready} library={await library} results={results} />;
+  return <Editor initial={initial} media={media} mediaError={mediaError} ready={ready} library={await library} results={results || null} />;
 }
 
 /** "Reel: first words of the caption", cut between words. */

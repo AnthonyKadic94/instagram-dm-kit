@@ -5,9 +5,9 @@ import { fill } from "./variables";
 import { matchesKeyword } from "./keywords";
 import { checkFollow, claimAdvance, loadRun, logMessage, profileIsOld, refreshProfile, settings, track, upsertContact, vars, type WithCustom } from "./engine-data";
 import { sendFollowGate, sendText } from "./engine-send";
-import { extractEmail, MAX_TRIES, saysNo, saysSkip, saysYes } from "./replies";
+import { extractEmail, matchChoice, MAX_TRIES, saysNo, saysSkip, saysYes } from "./replies";
 import { executeRun } from "./engine-run";
-import { buttonAction, mediaIds, nextNumber, type Automation, type Contact, type Run } from "./types";
+import { afterChoice, buttonAction, choices, mediaIds, nextNumber, nextStep, pathChoices, pathOf, splits, stepsAfter, type Automation, type Contact, type Run } from "./types";
 
 /* The engine: what comes in from Instagram, and which conversation it starts or continues.
    engine-run.ts runs the steps, engine-send.ts sends, engine-data.ts reads and writes the database. */
@@ -209,7 +209,7 @@ async function answerMessage(ev: MessagingEvent, contact: Contact, text: string 
     // The person already messaged us, so a "tap to continue" opening is not needed: skip it.
     // An opening whose button opens a link is the content itself, so that one is sent.
     const steps = match.steps || [];
-    const start = steps[0]?.type === "opening_dm" && buttonAction(steps[0]) === "next" ? 1 : 0;
+    const start = steps[0]?.type === "opening_dm" && buttonAction(steps[0]) === "next" && choices(steps[0]).length === 1 ? 1 : 0;
     const runId = await startRun(match, contact.id, { step_index: start, data: { opened: start === 1 } });
     if (!runId) return;
     await track("keyword_matched", { automation_id: match.id, contact_id: contact.id, meta: { text: text?.slice(0, 300), trigger: match.trigger_type, ref } });
@@ -228,9 +228,11 @@ async function handleFreeText(run: Run, text: string, contact: Contact): Promise
 
   switch (run.waiting_for) {
     case "open":
-      return handleAction(run.id, "OPEN", contact).then(() => true);
-    case "next":
-      return handleAction(run.id, "NEXT", contact).then(() => true);
+    case "next": {
+      if (!splits(step)) return handleAction(run.id, run.waiting_for === "open" ? "OPEN" : "NEXT", contact).then(() => true);
+      const picked = matchChoice(text, pathChoices(step)); // unclear: no answer, the buttons keep working
+      return picked ? handleAction(run.id, `PICK.${pathOf(step, picked.key)}`, contact).then(() => true) : false;
+    }
     case "follow":
       // Someone who keeps chatting without following isn't asked again and again; the button keeps working.
       if (run.attempts >= MAX_TRIES && !(await checkFollow(contact))) return false;
@@ -241,7 +243,7 @@ async function handleFreeText(run: Run, text: string, contact: Contact): Promise
         if (step.type === "ask_email" && step.allow_skip && saysSkip(text)) return handleAction(run.id, "SKIP_EMAIL", contact).then(() => true);
         if (run.attempts >= MAX_TRIES) {
           // give up asking; continue without email
-          await claimAdvance(run);
+          await claimAdvance(run, nextStep(loaded.automation.steps, run.step_index));
           await executeRun(run.id);
           return true;
         }
@@ -252,7 +254,7 @@ async function handleFreeText(run: Run, text: string, contact: Contact): Promise
       const { data: updated } = await db().from("contacts").update({ email, email_collected_at: new Date().toISOString(), source_automation_id: loaded.automation.id }).eq("id", contact.id).select("*").single();
       await track("email_collected", { automation_id: loaded.automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id });
       if (step.type === "ask_email" && step.confirm_text) await sendText((updated as Contact) || contact, fill(step.confirm_text, vars((updated as Contact) || contact, loaded.automation)));
-      if (await claimAdvance(run)) await executeRun(run.id);
+      if (await claimAdvance(run, nextStep(loaded.automation.steps, run.step_index))) await executeRun(run.id);
       return true;
     }
     case "newsletter":
@@ -274,19 +276,26 @@ async function handleAction(runId: string, action: string, contact: Contact) {
   const late = run.status === "expired" && action === "FOLLOWED" && step?.type === "follow_gate";
   if ((run.status !== "waiting" && !arrived && !late) || !step) return; // stale button: ignore
 
+  // One of several buttons. It has to belong to the message they are at now. If the owner changed the buttons since, the first one counts.
+  if (action.startsWith("PICK.") && action.split(".")[1] !== step.id) return;
+  const picked = action === "OPEN" || action === "NEXT" || action.startsWith("PICK.") ? pathChoices(step).find((c) => `PICK.${pathOf(step, c.key)}` === action) ?? pathChoices(step)[0] : undefined;
+  if (action.startsWith("PICK.")) action = step.type === "opening_dm" ? "OPEN" : "NEXT";
+  const to = picked ? afterChoice(automation.steps, run.step_index, picked.key) : nextStep(automation.steps, run.step_index);
+  const pick = picked && { pick: pathOf(step, picked.key) };
+
   switch (action) {
     case "OPEN": {
       if (step.type !== "opening_dm") return;
-      if (!(await claimAdvance(run, { data: { ...run.data, opened: true } }))) return;
+      if (!(await claimAdvance(run, to, { data: { ...run.data, opened: true } }))) return;
       if (!run.data?.opened) await track("opened", { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id }); // a tap on a link button counted already
-      else if (buttonAction(step) === "next") await track("next_tapped", { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id, meta: { tap: 0 } }); // after a follow check, which counted as "opened"
+      if (picked || (run.data?.opened && buttonAction(step) === "next")) await track("next_tapped", { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id, meta: { tap: 0, ...pick } }); // after a follow check, which counted as "opened"
       await refreshProfile(contact);
       return executeRun(run.id);
     }
     case "NEXT": {
       if (step.type !== "message") return;
-      if (!(await claimAdvance(run))) return;
-      await track("next_tapped", { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id, meta: { tap: nextNumber(automation.steps, run.step_index) } });
+      if (!(await claimAdvance(run, to))) return;
+      await track("next_tapped", { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id, meta: { tap: nextNumber(automation.steps, run.step_index), ...pick } });
       return executeRun(run.id);
     }
     case "FOLLOWED": {
@@ -300,7 +309,7 @@ async function handleAction(runId: string, action: string, contact: Contact) {
         await track("opened", about);
       }
       if (follows) {
-        if (!(await claimAdvance(run))) return;
+        if (!(await claimAdvance(run, nextStep(loaded.automation.steps, run.step_index)))) return;
         await track("follow_confirmed", { ...about, meta: { after_gate: true } });
         return executeRun(run.id);
       }
@@ -311,7 +320,7 @@ async function handleAction(runId: string, action: string, contact: Contact) {
     }
     case "SKIP_EMAIL": {
       if (step.type !== "ask_email") return;
-      if (await claimAdvance(run)) {
+      if (await claimAdvance(run, nextStep(loaded.automation.steps, run.step_index))) {
         await track("email_skipped", { automation_id: automation.id, contact_id: contact.id, run_id: run.id });
         return executeRun(run.id);
       }
@@ -320,10 +329,12 @@ async function handleAction(runId: string, action: string, contact: Contact) {
     case "NL_YES":
     case "NL_NO": {
       if (step.type !== "newsletter_optin") return;
-      const asksEmail = automation.steps.slice(run.step_index + 1).some((s) => s.type === "ask_email");
+      const yes = action === "NL_YES";
+      // Yes without their address: it is asked next, so the thank-you can wait.
+      const asksEmail = stepsAfter(automation.steps, run.step_index, splits(step) && yes ? "yes" : undefined).some((s) => s.type === "ask_email");
       // "Maybe later" before the email question: don't ask for the address either, just send what they came for.
-      if (!(await claimAdvance(run, action === "NL_NO" && asksEmail ? { data: { ...run.data, no_email: true } } : {}))) return;
-      if (action === "NL_YES") {
+      if (!(await claimAdvance(run, afterChoice(automation.steps, run.step_index, yes ? "yes" : "no"), !yes && asksEmail ? { data: { ...run.data, no_email: true } } : {}))) return;
+      if (yes) {
         await db()
           .from("contacts")
           .update({ newsletter_status: "subscribed", newsletter_consent_at: new Date().toISOString(), newsletter_consent_text: step.text })

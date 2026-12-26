@@ -14,6 +14,9 @@ export async function perMedia(days = 3650) {
   return map;
 }
 
+/** It has started at least one conversation, so there are results to see. Turning it off later doesn't change that. */
+export const ran = (s?: Record<string, number | string> | null) => Number(s?.triggered || 0) > 0;
+
 export async function perAutomation() {
   const { data } = await db().from("automation_stats").select("*");
   return new Map(((data || []) as Record<string, number | string>[]).map((r) => [String(r.automation_id), r]));

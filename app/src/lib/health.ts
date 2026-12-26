@@ -3,7 +3,7 @@ import { db } from "./supabase/admin";
 import { emailEnabled } from "./email";
 import { getGrantedPermissions, getMeFresh, getRecentComments, getSubscribedFields, isTemporary, listMedia, WEBHOOK_FIELDS } from "./instagram";
 import { matchesKeyword } from "./keywords";
-import { buttonAction, buttonLink, flowProblems, mediaIds, type Automation } from "./types";
+import { allLinks, flowProblems, mediaIds, type Automation } from "./types";
 
 /** ok = works, warn = worth knowing, broken = people don't get their DM until something is done, skipped = can't be checked now. */
 export type Check = {
@@ -205,7 +205,7 @@ async function automations(live: Automation[]): Promise<Check[]> {
     const fix = { label: "Open this automation", href: `/automations/${a.id}` };
     const p = flowProblems(a)[0];
     if (p) found.push({ id: `flow-${a.id}`, name: a.name, status: "broken", problem: `“${a.name}” is live but not complete. ${p.message}`, steps: [`Open the automation${p.step === null ? "" : ` and scroll to message ${p.step + 1}`}.`, "Fix it and click “Save”."], fix });
-    const links = [...new Set(a.steps.filter((s) => buttonAction(s) === "link").map((s) => buttonLink(s, a)).filter((l): l is string => !!l))];
+    const links = allLinks(a);
     const dead = await Promise.all(links.map((l) => limit(fetch(l, { cache: "no-store" }), 6000).then((r) => (void r.body?.cancel(), [404, 410].includes(r.status)), () => false)));
     if (dead.some(Boolean)) found.push({ id: `link-${a.id}`, name: a.name, status: "broken", problem: `The link in “${a.name}” no longer exists (page not found). People get the DM, but the button leads nowhere.`, steps: ["Open the automation and scroll to the message with the button.", "Replace the link under “Link to open” and click “Save”."], fix });
     return found;

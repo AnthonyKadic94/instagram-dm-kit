@@ -1,4 +1,4 @@
-import { buttonAction, type Automation } from "@/lib/types";
+import { afterChoice, buttonAction, nextStep, pathChoices, type Automation } from "@/lib/types";
 import { quoted } from "@/lib/caption";
 
 /** What starts it, in one sentence. */
@@ -13,7 +13,9 @@ export function when(a: Automation) {
 
 /** What they get, in one sentence. */
 export function gets(a: Automation) {
-  const n = a.steps.filter((s) => "text" in s).length;
+  // The longest way through: nobody gets the messages of two paths.
+  const longest = (i: number): number => (i >= a.steps.length ? 0 : ("text" in a.steps[i] ? 1 : 0) + Math.max(...(pathChoices(a.steps[i]).length ? pathChoices(a.steps[i]).map((c) => longest(afterChoice(a.steps, i, c.key))) : [longest(nextStep(a.steps, i))])));
+  const n = longest(0);
   const link = a.steps.find((s) => buttonAction(s) === "link");
   const label = link && (link.type === "message" ? link.link_label : link.type === "opening_dm" || link.type === "deliver" ? link.button_label : "");
   const email = a.steps.some((s) => s.type === "ask_email") ? ", and you ask for their email" : "";

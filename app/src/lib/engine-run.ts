@@ -4,8 +4,8 @@ import * as ig from "./instagram";
 import { appUrl, sendResourceEmail } from "./email";
 import { fill } from "./variables";
 import { checkFollow, claimAdvance, loadRun, logMessage, pb, track, vars, wait } from "./engine-data";
-import { fitBytes, profileUrl, sendButtons, sendFollowGate, sendText, stepLink } from "./engine-send";
-import { PLAIN_TEXT_MAX, buttonAction, buttonLink, type Contact, type Run, type Step } from "./types";
+import { askInText, fitBytes, profileUrl, sendButtons, sendFollowGate, sendText, stepButtons } from "./engine-send";
+import { afterChoice, buttonAction, choices, nextStep, PLAIN_TEXT_MAX, splits, stepsAfter, waitsForTap, type Contact, type Run, type Step } from "./types";
 
 /* Runs a conversation step by step, and tries again when something went wrong. */
 
@@ -24,41 +24,43 @@ export async function executeRun(runId: string): Promise<void> {
       return;
     }
     const v = vars(contact, automation);
+    const next = nextStep(automation.steps, run.step_index);
     const meta = { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id };
 
     try {
       switch (step.type) {
         case "opening_dm": {
-          if (buttonAction(step) === "next" && !run.comment_id) { // they wrote to us first, so "tap to continue" isn't needed
+          if (choices(step).length === 1 && buttonAction(step) === "next" && !run.comment_id) { // they wrote to us first, so "tap to continue" isn't needed
             if (!run.data?.opened) await track("opened", meta);
-            await claimAdvance(run, { data: { ...run.data, opened: true } });
+            await claimAdvance(run, next, { data: { ...run.data, opened: true } });
             continue;
           }
           const usePrivateReply = !!run.comment_id && !run.data?.opened;
-          const opensLink = buttonAction(step) === "link" && !!buttonLink(step, automation);
+          const buttons = stepButtons(run, automation, "OPEN");
+          const taps = waitsForTap(automation.steps, run.step_index);
+          const last = !stepsAfter(automation.steps, run.step_index).length;
           const recipient: ig.Recipient = usePrivateReply ? { comment_id: run.comment_id! } : { id: contact.igsid };
           const text = fill(step.text, v);
-          if (buttonAction(step) === "none") {
+          if (!buttons.length) {
             if (usePrivateReply) {
               const r = await ig.sendText(recipient, fitBytes(text, PLAIN_TEXT_MAX));
               await logMessage(contact.id, "out", text, undefined, r.message_id);
             } else await sendText(contact, fitBytes(text, PLAIN_TEXT_MAX));
             await track("dm_sent", meta);
-            if (usePrivateReply && run.step_index < automation.steps.length - 1) {
+            if (usePrivateReply && !last) {
               await wait(run, "open"); // no button to tap: the next step goes out once they reply
               return;
             }
-            await claimAdvance(run);
+            await claimAdvance(run, next);
             continue;
           }
-          if (opensLink) {
-            const url = stepLink(run);
+          if (!taps) {
             try {
-              await sendButtons(contact, text, [{ type: "web_url", title: step.button_label, url }], recipient);
+              await sendButtons(contact, text, buttons, recipient);
             } catch (e) {
               if (!usePrivateReply || ig.isUnreachable(e)) throw e;
               // Fallback: plain private reply with the link in the text (kept whole; the text is shortened if needed)
-              const tail = `\n\n${step.button_label}: ${url}`;
+              const tail = `\n\n${buttons.map((b) => (b.type === "web_url" ? `${b.title}: ${b.url}` : "")).join("\n")}`;
               const body = fitBytes(text, PLAIN_TEXT_MAX - Buffer.byteLength(tail)) + tail;
               await ig.sendText(recipient, body);
               await logMessage(contact.id, "out", body);
@@ -66,7 +68,7 @@ export async function executeRun(runId: string): Promise<void> {
             }
             await track("dm_sent", meta);
             await track("resource_delivered", meta);
-            if (usePrivateReply && run.step_index < automation.steps.length - 1) {
+            if (usePrivateReply && !last) {
               await wait(run, "open"); // opening a link is no reply for Instagram: the next step goes out once they write back
               return;
             }
@@ -75,15 +77,17 @@ export async function executeRun(runId: string): Promise<void> {
               await track("run_completed", meta);
               return;
             }
-            await claimAdvance(run);
+            await claimAdvance(run, next);
             continue;
           }
           try {
-            await sendButtons(contact, text, [{ type: "postback", title: step.button_label, payload: pb(run.id, "OPEN") }], recipient);
+            await sendButtons(contact, text, buttons, recipient);
           } catch (e) {
             if (!usePrivateReply || ig.isUnreachable(e)) throw e;
             // Fallback: plain private reply, any reply from them opens the chat
-            const fallback = `${text}\n\nJust reply "yes" here and I'll send it 👇`;
+            const links = buttons.flatMap((b) => (b.type === "web_url" ? [`${b.title}: ${b.url}`] : []));
+            const tail = `\n\n${[...links, askInText(step)].join("\n")}`;
+            const fallback = fitBytes(text, PLAIN_TEXT_MAX - Buffer.byteLength(tail)) + tail;
             await ig.sendText(recipient, fallback);
             await logMessage(contact.id, "out", fallback);
             await track("error", { ...meta, meta: { where: "opening_dm_template", message: String(e), recovered: true } });
@@ -97,7 +101,7 @@ export async function executeRun(runId: string): Promise<void> {
           const follows = await checkFollow(contact);
           if (follows === true) {
             await track("follow_confirmed", { ...meta, meta: { already: true } });
-            await claimAdvance(run);
+            await claimAdvance(run, next);
             continue;
           }
           // As the first step after a comment this is the one DM Instagram allows, so it goes out as the answer to that comment.
@@ -123,7 +127,7 @@ export async function executeRun(runId: string): Promise<void> {
 
         case "ask_email": {
           if (contact.email || run.data?.no_email) {
-            await claimAdvance(run); // already known, or they said "maybe later": don't ask
+            await claimAdvance(run, next); // already known, or they said "maybe later": don't ask
             continue;
           }
           const text = fill(step.text, v);
@@ -160,14 +164,14 @@ export async function executeRun(runId: string): Promise<void> {
               await track("error", { ...meta, meta: { where: "resource_email", message: String(e) } });
             }
           }
-          await claimAdvance(run);
+          await claimAdvance(run, next);
           continue;
         }
 
         case "newsletter_optin": {
-          const emailLater = automation.steps.slice(run.step_index + 1).some((s) => s.type === "ask_email");
-          if ((!contact.email && !emailLater) || contact.newsletter_status === "subscribed" || contact.newsletter_status === "pending") {
-            await claimAdvance(run);
+          const emailLater = stepsAfter(automation.steps, run.step_index).some((s) => s.type === "ask_email");
+          if ((!contact.email && !emailLater && !splits(step)) || contact.newsletter_status === "subscribed" || contact.newsletter_status === "pending") {
+            await claimAdvance(run, afterChoice(automation.steps, run.step_index, contact.newsletter_status === "subscribed" || contact.newsletter_status === "pending" ? "yes" : "no")); // nothing to ask
             continue;
           }
           await sendButtons(contact, fill(step.text, v), [
@@ -180,15 +184,16 @@ export async function executeRun(runId: string): Promise<void> {
 
         case "message": {
           const text = fill(step.text, v);
-          const action = buttonAction(step);
-          if (action === "next" && run.step_index < automation.steps.length - 1) {
-            await sendButtons(contact, text, [{ type: "postback", title: step.link_label || "Next", payload: pb(run.id, "NEXT") }]);
+          const taps = waitsForTap(automation.steps, run.step_index);
+          // A button that goes on is left out when nothing comes after it.
+          const buttons = stepButtons(run, automation, "NEXT").filter((b) => taps || b.type === "web_url");
+          if (buttons.length) await sendButtons(contact, text, buttons);
+          else await sendText(contact, text);
+          if (taps) {
             await wait(run, "next");
             return;
           }
-          if (action === "link" && buttonLink(step, automation)) await sendButtons(contact, text, [{ type: "web_url", title: step.link_label || "Open", url: stepLink(run) }]);
-          else await sendText(contact, text);
-          await claimAdvance(run);
+          await claimAdvance(run, next);
           continue;
         }
 
@@ -196,14 +201,14 @@ export async function executeRun(runId: string): Promise<void> {
           const tags = Array.from(new Set([...(contact.tags || []), step.tag]));
           const { data } = await db().from("contacts").update({ tags }).eq("id", contact.id).select("*").single();
           if (data) contact = data as Contact;
-          await claimAdvance(run);
+          await claimAdvance(run, next);
           continue;
         }
 
         case "delay": {
           if (step.seconds <= 8) {
             await new Promise((r) => setTimeout(r, step.seconds * 1000));
-            await claimAdvance(run);
+            await claimAdvance(run, next);
             continue;
           }
           // longer delays are resumed by /api/cron
@@ -272,7 +277,8 @@ export async function resumeDueRuns() {
   }
   const { data: due } = await db().from("runs").select("*").eq("status", "waiting").eq("waiting_for", "delay").lte("resume_at", now).limit(50);
   for (const r of (due || []) as Run[]) {
-    if (await claimAdvance(r, { resume_at: null })) await executeRun(r.id);
+    const loaded = await loadRun(r.id);
+    if (loaded && (await claimAdvance(r, nextStep(loaded.automation.steps, r.step_index), { resume_at: null }))) await executeRun(r.id);
   }
   // Instagram only allows replies within 24h of the person's last message.
   const cutoff = new Date(Date.now() - 24 * 3600_000).toISOString();

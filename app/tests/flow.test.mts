@@ -546,6 +546,25 @@ console.log(`✅ all flow assertions passed (${calls.length} Instagram API calls
     ["started by a DM", [opening, more, deliver], false, [go], "dm_keyword"],
     ["started by a DM, with a check", full, false, [go, follow, go, go, says("j@x.co")], "dm_keyword"],
   ];
+  // One message with several buttons: each has a path of its own, and afterwards everyone comes together again.
+  const say = (text: string, at?: string, x: object = {}) => ({ type: "message", text, ...(at ? { in: at } : {}), ...x }) as Step;
+  const pick = (key: string): A => ({ do: "pick", key });
+  const menu = say("What do you want?", undefined, { id: "s1", button_action: "next", link_label: "The guide", more_buttons: [{ key: "b", label: "The video", action: "next" }, { key: "c", label: "My site", action: "link", link_url: "https://me.co" }] });
+  const split = [opening, menu, say("Guide", "s1.a"), { ...ask, in: "s1.a" } as Step, say("Video", "s1.b", { id: "s2", button_action: "next", link_label: "Long one", more_buttons: [{ key: "b", label: "Short one", action: "next" }] }), say("Long", "s2.a"), deliver];
+  const first = { ...opening, id: "s1", text: "May I?", button_label: "Yes please", more_buttons: [{ key: "b", label: "No thanks", action: "next" }] } as Step;
+  const consent = [opening, { ...permission, id: "s1", split: true } as Step, { ...ask, in: "s1.yes" } as Step, say("No emails then", "s1.no"), deliver];
+  chats.push(
+    ["the first path", split, false, [go, pick("a"), says("j@x.co")]],
+    ["the second path, and a path in it", split, false, [go, pick("b"), pick("a")]],
+    ["a path without messages goes on after the split", split, false, [go, pick("b"), pick("b")]],
+    ["writes the name of a button", split, false, [go, says("video!"), says("2")]],
+    ["writes something unclear", split, false, [go, says("hmm"), says("the guide please")]],
+    ["the first DM splits", [first, say("Great", "s1.a"), say("Pity", "s1.b"), deliver], false, [pick("b")]],
+    ["the first DM splits, answered with a word", [first, say("Great", "s1.a"), say("Pity", "s1.b"), deliver], false, [says("yes")]],
+    ["the first DM splits, started by a DM", [first, say("Great", "s1.a"), say("Pity", "s1.b"), deliver], false, [pick("a")], "dm_keyword"],
+    ["yes to emails", consent, false, [go, go, says("j@x.co")]],
+    ["no to emails has its own message", consent, false, [go, no]],
+  );
   let n = 0;
   for (const [name, steps, follower, answers, trigger = "comment"] of chats) {
     const auto = { ...base, id: `play${++n}`, trigger_type: trigger, keywords: ["agent"], match_mode: "contains", media_id: trigger === "comment" ? "MP" : null, steps, resource_url: "https://x.y/z", resource_title: "the map", cooldown_hours: 0 };
@@ -558,6 +577,7 @@ console.log(`✅ all flow assertions passed (${calls.length} Instagram API calls
       const run = tables.runs.at(-1)!;
       if (x.do === "follow") follows = true;
       else if (x.do === "text") await processPayload(dm({ message: { mid: `play-${n}-${k}`, text: x.text } }));
+      else if (x.do === "pick") await processPayload(postbackFor(`PICK.${(steps as any)[run.step_index].id}.${x.key}`));
       else if (x.do !== "link") await processPayload(postbackFor(x.do === "no" ? (run.waiting_for === "email" ? "SKIP_EMAIL" : "NL_NO") : { open: "OPEN", next: "NEXT", follow: "FOLLOWED", newsletter: "NL_YES" }[run.waiting_for as string]!));
     }
     const real = sends().slice(from).map(({ body: { message: m } }) => {
@@ -570,4 +590,37 @@ console.log(`✅ all flow assertions passed (${calls.length} Instagram API calls
     assert.equal(shown.waiting?.for ?? null, tables.runs.at(-1)!.waiting_for ?? null, `${name}: waits for the same`);
     assert.ok(real.length > 1, name);
   }
+  // an old button never chooses something in a later message
+  tables.automations = [{ ...base, id: "old", trigger_type: "comment", media_id: "MP", keywords: ["agent"], steps: split, resource_url: "https://x.y/z", cooldown_hours: 0 }]; tables.contacts = []; tables.runs = [];
+  await processPayload(comment("old1", "agent", "USER1", "MP"));
+  await processPayload(postbackFor("OPEN"));
+  await processPayload(postbackFor("PICK.s1.b"));
+  const sent = sends().length;
+  await processPayload(postbackFor("PICK.s1.a"));
+  assert.equal(sends().length, sent);
+  assert.equal(tables.events.filter((e) => e.type === "next_tapped").at(-1)!.meta.pick, "s1.b");
+
+  /* ---- moving, adding and removing messages in a conversation that splits */
+  const { addButton, append, below, move, removeButton, splitAnswers, tidy, without } = await import("../src/app/(dashboard)/automations/[id]/paths");
+  const names = (list: Step[]) => list.map((s) => `${"text" in s ? s.text.split(" ")[0] : s.type}${s.in ? `@${s.in}` : ""}`).join(" ");
+  const base2 = tidy([say("Q", undefined, { id: "s1", button_action: "next", link_label: "A", more_buttons: [{ key: "b", label: "B", action: "next" }] }), say("a1", "s1.a"), say("b1", "s1.b"), say("end")]);
+  assert.equal(names(base2), "Q a1@s1.a b1@s1.b end");
+  assert.equal(names(move(base2, 1, 1)!), "Q b1@s1.b end".replace("Q", "Q a1@s1.b"));
+  assert.equal(names(move(base2, 3, -1)!), "Q a1@s1.a b1@s1.b end@s1.b");
+  assert.equal(names(move(base2, 1, -1)!), "a1 Q b1@s1.b end");
+  assert.equal(names(move(base2, 0, 1)!), "end Q a1@s1.a b1@s1.b", "a message takes its paths along");
+  assert.equal(move(base2, 0, -1), null);
+  assert.equal(names(append(base2, say("new"), "s1.a")), "Q a1@s1.a new@s1.a b1@s1.b end");
+  assert.equal(names(removeButton(base2, 0, "b")), "Q a1 end", "one button left: its messages simply come next");
+  assert.equal(names(removeButton(base2, 0, "a")), "Q b1 end");
+  assert.equal(names(without(base2, 0)), "end");
+  assert.equal(below(base2, 0), 2);
+  const own = tidy(splitAnswers(tidy([opening, permission, ask, deliver]), 1));
+  assert.deepEqual(own.map((s) => [s.type, s.in]), [["opening_dm", undefined], ["newsletter_optin", undefined], ["ask_email", "s2.yes"], ["deliver", undefined]]);
+  assert.deepEqual(tidy(own.map((s) => (s.type === "newsletter_optin" ? { ...s, split: false } : s))).map((s) => s.in), [undefined, undefined, undefined, undefined], "and back again");
+  const three = tidy(append(base2.map((s, i) => (i ? s : addButton(s as any))), say("c1"), "s1.c"));
+  assert.equal(names(removeButton(three, 0, "a")), "Q b1@s1.a c1@s1.c end", "the others keep their own messages");
+  assert.deepEqual(flowProblems({ trigger_type: "dm_keyword", steps: [say("x", "s9.a")] }).map((p) => p.message), ["This message belongs to a button that isn't there."]);
+  assert.deepEqual(flowProblems({ trigger_type: "dm_keyword", steps: split, resource_url: "https://x.y" }), []);
+  assert.ok(automationSchema.safeParse({ name: "x", steps: split }).success);
 }

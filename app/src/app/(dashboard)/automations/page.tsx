@@ -8,7 +8,7 @@ import { complete, MISSING, missingSetup, ownerDetails } from "@/lib/details";
 import { senderReady } from "@/lib/email";
 import { listMedia, type IgMedia } from "@/lib/instagram";
 import { mediaIds, needsReel, REEL_FIRST, type Automation } from "@/lib/types";
-import { perAutomation } from "@/lib/stats";
+import { perAutomation, ran } from "@/lib/stats";
 import { duplicateAutomation, toggleAutomation } from "../actions";
 import { BinButton } from "@/components/remove-automation";
 import { archivedIds } from "@/lib/archive";
@@ -91,9 +91,9 @@ export default async function Automations() {
                 { label: "Clicks", value: Number(s.link_clicks || 0) },
               ]}
               open={`/automations/${a.id}`}
-              results={`/automations/${a.id}/results`}
+              results={ran(s) ? `/automations/${a.id}/results` : null}
             >
-              <LinkButton href={`/automations/${a.id}`} className="btn btn-sm">Edit</LinkButton>
+              {ran(s) && <LinkButton href={`/automations/${a.id}`} className="btn btn-sm">Edit</LinkButton>}
               <form action={duplicateAutomation.bind(null, a.id)}>
                 <SubmitButton className="btn btn-sm" pendingText="Duplicating…">Duplicate</SubmitButton>
               </form>
