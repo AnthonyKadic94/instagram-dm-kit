@@ -30,7 +30,7 @@ async function safetyCopy(client, dir) {
   const all = {};
   for (const { tablename: t } of rows) {
     const r = await client.query(`select to_jsonb(x) as row from public."${t.replace(/"/g, '""')}" x`);
-    all[t] = r.rows.map(({ row }) => { if (t === "settings") delete row.access_token; return row; });
+    all[t] = r.rows.map(({ row }) => { delete row.access_token; return row; });
   }
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = join(dir, `database-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);

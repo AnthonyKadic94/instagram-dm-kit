@@ -1,4 +1,5 @@
 import "server-only";
+import { withAccount } from "./account-scope";
 import { newestRow, storeRow } from "./stored";
 import { db } from "./supabase/admin";
 import { LATEST, newsSince, openManifest, type NewsItem } from "./release.mjs";
@@ -8,7 +9,7 @@ import { LATEST, newsSince, openManifest, type NewsItem } from "./release.mjs";
  * whoever controls the download page change every app from a distance. The owner asks Claude, which checks the new version first
  * (kit/update.mjs). "Not now" is a row in `events`.
  */
-const SETTINGS = "update_settings"; // { later: version that got "Not now" }
+export const SETTINGS = "update_settings"; // { later: version that got "Not now" }
 const FIRST = "001_init.sql"; // every app has this one
 // Filled in by next.config.ts while building. No version = running from the folder where the maker works.
 const here = () => ({ version: process.env.APP_VERSION || "", name: process.env.APP_VERSION_NAME || "", changed: process.env.APP_CHANGED === "1", migrations: (process.env.APP_MIGRATIONS || "").split(",").filter((m) => m && m !== FIRST) });
@@ -32,7 +33,7 @@ export type UpdateStatus = {
 };
 
 export async function saveLater(version: string) {
-  const problem = await storeRow(db(), SETTINGS, { later: version });
+  const problem = await withAccount(1, () => storeRow(db(), SETTINGS, { later: version })); // the app is one, whatever account is chosen
   if (problem) throw new Error(problem);
 }
 
@@ -57,7 +58,7 @@ async function databaseBehind(): Promise<boolean> {
 export async function updateStatus(): Promise<UpdateStatus | null> {
   const { version, name, changed } = here();
   if (!version) return null;
-  const [m, saved, behind] = await Promise.all([latest().catch(() => null), newestRow<{ later?: string }>(db(), SETTINGS), databaseBehind().catch(() => false)]);
+  const [m, saved, behind] = await Promise.all([latest().catch(() => null), withAccount(1, () => newestRow<{ later?: string }>(db(), SETTINGS)), databaseBehind().catch(() => false)]);
   // The maker's own app gets a version before it is published: the same number is the same version.
   const available = !!m && m.version > version && !(name && m.name === name);
   return {

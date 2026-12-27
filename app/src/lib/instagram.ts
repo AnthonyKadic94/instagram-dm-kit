@@ -1,5 +1,7 @@
 import { unstable_cache } from "next/cache";
 import "server-only";
+import { withAccount } from "./account-scope";
+import { currentAccount, firstAccountOnly } from "./accounts";
 import { db } from "./supabase/admin";
 
 /**
@@ -18,21 +20,23 @@ export type Button =
 export type Recipient = { id: string } | { comment_id: string };
 
 type Creds = { token: string; igUserId: string; username: string | null };
-let cached: { creds: Creds; at: number } | null = null;
+const cached = new Map<number, { creds: Creds; at: number }>(); // per Instagram account
 
 export async function getCreds(): Promise<Creds> {
-  if (cached && Date.now() - cached.at < 60_000) return cached.creds;
+  const account = await currentAccount();
+  const last = cached.get(account);
+  if (last && Date.now() - last.at < 60_000) return last.creds;
   const { data } = await db().from("settings").select("access_token, ig_user_id, ig_username").eq("id", 1).single();
-  const token = data?.access_token || process.env.IG_ACCESS_TOKEN;
-  const igUserId = data?.ig_user_id || process.env.IG_USER_ID;
+  const token = data?.access_token || (await firstAccountOnly(process.env.IG_ACCESS_TOKEN));
+  const igUserId = data?.ig_user_id || (await firstAccountOnly(process.env.IG_USER_ID));
   if (!token || !igUserId) throw new Error("Instagram is not connected: set IG_ACCESS_TOKEN and IG_USER_ID (or save them in Settings).");
   const creds = { token, igUserId, username: data?.ig_username ?? null };
-  cached = { creds, at: Date.now() };
+  cached.set(account, { creds, at: Date.now() });
   return creds;
 }
 
 export function clearCredsCache() {
-  cached = null;
+  cached.clear();
 }
 
 export class IgError extends Error {
@@ -202,7 +206,7 @@ async function fetchViews(limit: number): Promise<Record<string, number> | null>
   } catch (e) {
     if (e instanceof IgError && (e.code === 10 || e.code === 200)) return null;
     // One old post without statistics makes the combined request fail: then ask per post.
-    const media = await cachedMedia(limit);
+    const media = await listMedia(limit);
     await Promise.all(media.map((m) => call<Insights>(`/${m.id}/insights`, { query: { metric: "views" } }).then((i) => add(m.id, views(i)), () => {})));
   }
   return out;
@@ -233,12 +237,20 @@ async function fetchMe() {
   return call<IgAccount>(`/${igUserId}`, { query: { fields: "id,username,name,profile_picture_url,followers_count" } });
 }
 
-/** Finds the Instagram account a new token was generated for. */
-export async function getTokenAccount(token: string): Promise<IgAccount> {
+/** The username that is connected now, also when its token no longer works. */
+async function currentName() {
+  const { data } = await db().from("settings").select("ig_username").eq("id", 1).single();
+  return (data?.ig_username as string | null) || (await firstAccountOnly(process.env.IG_USERNAME));
+}
+
+/** Finds the Instagram account a new token was generated for. `taken` = ids that are in this app already, when adding another one. */
+export async function getTokenAccount(token: string, taken?: (string | null)[]): Promise<IgAccount> {
   const { data } = await call<{ data: IgAccount[] }>("/me/assigned_instagram_accounts", { token, query: { fields: "id,username" } });
   if (!data?.length) throw new Error("This token has no Instagram account attached. Generate it again and select your Instagram account.");
   if (data.length === 1) return data[0];
-  const wanted = (process.env.IG_USERNAME || "").replace(/^@/, "").toLowerCase();
+  const others = taken && data.filter((a) => !taken.includes(a.id));
+  if (others?.length === 1) return others[0];
+  const wanted = taken ? "" : ((await currentName()) || "").replace(/^@/, "").toLowerCase();
   const match = data.find((a) => a.username.toLowerCase() === wanted);
   if (match) return match;
   throw new Error(`This token covers several accounts (${data.map((a) => "@" + a.username).join(", ")}). Generate it again and select only one.`);
@@ -275,6 +287,12 @@ export async function subscribeApp() {
   });
 }
 
+/** Instagram stops sending comments and messages of this account to the app. */
+export async function unsubscribeApp() {
+  const { igUserId } = await getCreds();
+  return call(`/${igUserId}/subscribed_apps`, { method: "DELETE" });
+}
+
 // ------------------------------------------------------------------ signature check
 
 export async function verifySignature(rawBody: string, header: string | null) {
@@ -293,16 +311,17 @@ export async function verifySignature(rawBody: string, header: string | null) {
 
 // ---- cached reads for the dashboard: Instagram is slow (1-2.5 s), so pages show the last copy instantly and refresh it in the background.
 export const IG_CACHE_TAG = "instagram";
-const cachedMedia = unstable_cache(fetchMedia, ["ig-media-v2"], { revalidate: 120, tags: [IG_CACHE_TAG] });
-const cachedMe = unstable_cache(fetchMe, ["ig-me-v1"], { revalidate: 300, tags: [IG_CACHE_TAG] });
-const cachedProfile = unstable_cache(fetchPublicProfile, ["ig-public-profile-v1"], { revalidate: 86400, tags: [IG_CACHE_TAG] });
+// The account is part of what is remembered, so one never sees the posts of another.
+const cachedMedia = unstable_cache((account: number, limit: number) => withAccount(account, () => fetchMedia(limit)), ["ig-media-v3"], { revalidate: 120, tags: [IG_CACHE_TAG] });
+const cachedMe = unstable_cache((account: number) => withAccount(account, fetchMe), ["ig-me-v2"], { revalidate: 300, tags: [IG_CACHE_TAG] });
+const cachedProfile = unstable_cache((account: number, username: string) => withAccount(account, () => fetchPublicProfile(username)), ["ig-public-profile-v2"], { revalidate: 86400, tags: [IG_CACHE_TAG] });
 export async function publicProfile(username: string) {
-  return cachedProfile(username);
+  return cachedProfile(await currentAccount(), username);
 }
 export async function listMedia(limit = 30) {
-  return cachedMedia(limit);
+  return cachedMedia(await currentAccount(), limit);
 }
-const cachedViews = unstable_cache(fetchViews, ["ig-views-v1"], { revalidate: 300, tags: [IG_CACHE_TAG] });
+const cachedViews = unstable_cache((account: number, limit: number) => withAccount(account, () => fetchViews(limit)), ["ig-views-v2"], { revalidate: 300, tags: [IG_CACHE_TAG] });
 /** Not from the cache, for the nightly count. */
 export const fetchViewsNow = fetchViews;
 export type IgStory = { id: string; media_type?: string; timestamp: string; permalink?: string; thumbnail_url?: string; media_url?: string };
@@ -313,10 +332,10 @@ export async function listStories() {
   return (data || []).sort((a, b) => b.timestamp.localeCompare(a.timestamp));
 }
 export async function listViews(limit = 50) {
-  return cachedViews(limit);
+  return cachedViews(await currentAccount(), limit);
 }
 export async function getMe() {
-  return cachedMe();
+  return cachedMe(await currentAccount());
 }
 /** Uncached, for health checks. */
 export const getMeFresh = fetchMe;

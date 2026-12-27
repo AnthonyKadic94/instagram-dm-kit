@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import type { FunnelData, FunnelSet } from "@/lib/funnel";
 import { ActivityCard } from "./activity";
-import { during, together, PERIODS, type Period } from "@/lib/funnel-shape";
+import { aboutStage, during, together, PERIODS, type Period } from "@/lib/funnel-shape";
 import { FunnelRibbon, stageColor } from "./funnel-ribbon";
 import { Morph } from "./morph";
 import { LinkButton } from "./nav";
@@ -16,6 +16,7 @@ export function FunnelCard({ data, title = "Funnel", choose, dummy }: { data: Fu
   const [period, setPeriod] = useState<Period | "">(""); // "" = all time
   const [graph, setGraph] = useState<Period>("month"); // the chart below follows the funnel, and can also be set on its own
   const chart = useRef<HTMLDivElement>(null);
+  const about = useRef<HTMLDivElement>(null); // what the chosen part means
   const all = useMemo<FunnelData | null>(() => (choose && data.automations.length ? { id: "", name: "Automations", active: true, ...together(data.automations) } : null), [choose, data]);
   const a = data.automations.find((x) => x.id === auto) || all || data.automations[0];
   if (!a) return null;
@@ -25,7 +26,7 @@ export function FunnelCard({ data, title = "Funnel", choose, dummy }: { data: Fu
   const pill = "input max-w-full truncate !rounded-full !py-2 !pl-4 !text-[14px] font-medium";
   const pick = (key: string) => {
     setPart(part === key ? null : key);
-    if (part !== key) chart.current?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    if (part !== key) (choose ? about : chart).current?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   };
   const stages = during(now.stages, period);
   const chosen = PERIODS.find((p) => p.key === period);
@@ -73,10 +74,17 @@ export function FunnelCard({ data, title = "Funnel", choose, dummy }: { data: Fu
           </span>
         </div>
       )}
-      <FunnelRibbon key={a.id} stages={stages} {...(choose ? {} : { picked: part, onPick: pick })} />
-      {!choose && <p className="text-[13px] text-muted">Tap a part to see it per day.</p>}
+      <FunnelRibbon key={a.id} stages={stages} picked={part} onPick={pick} action={choose ? "Explain" : "Explain and show per day"} />
+      <div ref={about} aria-live="polite" className="scroll-mb-28 space-y-4">
+        {at >= 0 ? (
+          <p key={part} className="inset fade-in p-3.5 text-[14px] leading-snug">
+            <span className="block font-semibold">{stages[at].label}</span>
+            {later && !at ? `Instagram only tells the total views, so the app counts them per day itself. ${ready ? `For this period they show from ${ready}.` : ""}` : aboutStage(stages[at], period)}
+          </p>
+        ) : <p className="text-[13px] text-muted">Tap a part to see what it means.</p>}
+      </div>
       {!a.id && data.automations.length > 1 && <p className="text-[12px] leading-snug text-muted">{a.comment ? "All automations on your reels together" : "All automations together"}, with the steps they share.</p>}
-      {a.comment && !dummy && <p className="text-[12px] leading-snug text-muted">{now.stages[0].value === null ? "Instagram gives no views for this. " : later ? `Instagram only tells the total views, so the app counts them per day itself. ${ready ? `For this period they show from ${ready}. ` : ""}` : chosen ? "What happened in this period. " : `Views count from the day a reel was posted, the rest from the day ${a.id ? "this" : "an"} automation started. `}Conversion is how many went on to the next step.</p>}
+      {at < 0 && a.comment && !dummy && <p className="text-[12px] leading-snug text-muted">{now.stages[0].value === null ? "Instagram gives no views for this. " : later ? `Instagram only tells the total views, so the app counts them per day itself. ${ready ? `For this period they show from ${ready}. ` : ""}` : chosen ? "What happened in this period. " : `Views count from the day a reel was posted, the rest from the day ${a.id ? "this" : "an"} automation started. `}Conversion is how many went on to the next step.</p>}
       {choose && a.id && <LinkButton href={`/automations/${a.id}/results`} className="btn btn-sm">See results</LinkButton>}
     </section>
   );

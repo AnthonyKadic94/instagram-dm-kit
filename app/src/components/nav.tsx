@@ -165,7 +165,7 @@ function DockPill({ at }: { at: number }) {
  * With Settings > Appearance > Menu on "side" it is a dark panel on the left instead (icons only on a tablet), with the
  * app name at the top and Settings at the bottom, so the page has no header there. Phones get the MenuButton.
  */
-export function Dock() {
+export function Dock({ accounts }: { accounts?: React.ReactNode }) {
   useLoadAhead();
   const path = usePathname();
   const [tapped, setTapped] = useState<{ href: string; from: string } | null>(null);
@@ -196,6 +196,7 @@ export function Dock() {
             <HeaderStatus />
           </HomeLink>
         </div>
+        {accounts && <div className="mt-4 hidden shrink-0 side:md:block">{accounts}</div>}
         <span aria-hidden className="mx-2.5 mb-3 mt-4 hidden h-px shrink-0 bg-dock-ink/15 side:md:block" />
         <DockPill at={DOCK.findIndex((t) => t.href === active)} />
         {DOCK.map((t) => {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { buildFunnels, funnelStages, rate, type FunnelEvent } from "../src/lib/funnel-shape";
+import { aboutStage, buildFunnels, funnelStages, rate, type FunnelEvent } from "../src/lib/funnel-shape";
 import type { Automation, Step } from "../src/lib/types";
 
 const step = (s: object) => s as Step;
@@ -53,6 +53,19 @@ assert.equal(buildFunnels(a({}), events, null, [])[0].stages[0].value, null);
 assert.equal(buildFunnels(a({ trigger_type: "dm_keyword" }), [], null, [])[0].stages[0].key, "start");
 
 assert.deepEqual([rate(1000, 4), rate(1500, 50), rate(4, 2), rate(0, 0), rate(null, 3), rate(2, 3), rate(5, 5), rate(5, 0), rate(1e6, 3)], ["0.40%", "3.3%", "50%", "–", "–", "100%+", "100%", "0%", "<0.01%"]);
+{
+  // "Follows you" says who already did, once per conversation, also per period and for several automations together.
+  const days = Array.from({ length: 364 }, (_, i) => new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10));
+  const ev = (run_id: string, day: number, already?: boolean): FunnelEvent => ({ type: "follow_confirmed", run_id, contact_id: run_id, media_id: "r1", already, created_at: `${days[day]}T12:00:00Z` });
+  const [f] = buildFunnels(a({ media_id: "r1" }), [ev("1", 10, true), ev("2", 362, true), ev("2", 363, true), ev("3", 363)], null, [], days);
+  const say = (stages: typeof f.stages, period: "" | "week" = "") => aboutStage(during(stages, period).find((s) => s.key === "follow")!, period);
+  assert.equal(say(f.stages), "2 already followed you, 1 followed after the app asked.");
+  assert.equal(say(f.stages, "week"), "1 already followed you, 1 followed after the app asked.");
+  const both = together([{ comment: true, funnels: [f, f] }, { comment: true, funnels: [f, f] }]).funnels[0];
+  assert.equal(say(both.stages), "4 already followed you, 2 followed after the app asked.");
+  assert.equal(say(both.stages, "week"), "2 already followed you, 2 followed after the app asked.");
+  for (const s of [...f.stages, ...both.stages]) assert.ok(aboutStage(s).endsWith("."), s.key);
+}
 console.log("✅ funnel: all checks passed");
 
 // The dummy automation: all reels = the reels added up, and every step is smaller than the one before.

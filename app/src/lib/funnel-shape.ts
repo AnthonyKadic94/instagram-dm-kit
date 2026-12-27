@@ -2,13 +2,17 @@ import { dayOf } from "./days";
 import { addDays } from "./view-days";
 import { buttonAction, choices, hasLink, mediaIds, nextNumber, opensWithLink, splits, stepsAfter, waitsForTap, type Automation, type Trigger } from "./types";
 
-export type FunnelEvent = { type: string; media_id: string | null; run_id: string | null; contact_id: string | null; created_at?: string; /** next_tapped: which button (nextNumber). */ tap?: number | null };
-export type Stage = { key: string; label: string; /** null = Instagram doesn't tell */ value: number | null; /** The same for each of PERIODS; null = not known for all of those days. */ last?: (number | null)[] };
+export type FunnelEvent = { type: string; media_id: string | null; run_id: string | null; contact_id: string | null; created_at?: string; /** next_tapped: which button (nextNumber). */ tap?: number | null; /** follow_confirmed: they followed before the app asked. */ already?: boolean | null };
+export type Stage = { key: string; label: string; /** null = Instagram doesn't tell */ value: number | null; /** The same for each of PERIODS; null = not known for all of those days. */ last?: (number | null)[]; /** Follow check: how many of `value` followed before the app asked. */ already?: number; lastAlready?: number[] };
 /** What the time filter can choose, in days back from today. "" is everything since the start. */
 export const PERIODS = [{ key: "week", label: "Last 7 days", days: 7 }, { key: "month", label: "Last 30 days", days: 30 }, { key: "quarter", label: "Last 3 months", days: 91 }, { key: "year", label: "Last 12 months", days: 364 }] as const;
 export type Period = (typeof PERIODS)[number]["key"];
 /** The funnel of one period; "" = since the start. */
-export const during = (stages: Stage[], period: Period | ""): Stage[] => (period ? stages.map((s) => ({ ...s, value: s.last?.[PERIODS.findIndex((p) => p.key === period)] ?? null })) : stages);
+export const during = (stages: Stage[], period: Period | ""): Stage[] => {
+  if (!period) return stages;
+  const at = PERIODS.findIndex((p) => p.key === period);
+  return stages.map((s) => ({ ...s, value: s.last?.[at] ?? null, ...(s.already === undefined ? {} : { already: s.lastAlready?.[at] ?? 0 }) }));
+};
 /** Adds up the last days for each period; one unknown day makes the period unknown. */
 export const lastOf = (perDay: (number | null)[]) => PERIODS.map(({ days }) => (perDay.length < days ? null : perDay.slice(-days).reduce<number | null>((sum, n) => (sum === null || n === null ? null : sum + n), 0)));
 /** key "" = everything together, otherwise one post. */
@@ -84,6 +88,8 @@ export function buildFunnels(a: Pick<Automation, "trigger_type" | "steps" | "mat
         return later.includes(e.type);
       };
       const perDay = days.map(() => 0);
+      const oldPerDay = days.map(() => 0);
+      let already = 0;
       const had = new Set<string>();
       let value = 0;
       for (const e of mine) {
@@ -94,14 +100,17 @@ export function buildFunnels(a: Pick<Automation, "trigger_type" | "steps" | "mat
         const at = e.created_at ? Date.parse(e.created_at) : 0;
         const i = at > from ? place.get(dayOf(at)) : undefined;
         if (i !== undefined) perDay[i]++;
+        if (d.key !== "follow" || !e.already) continue;
+        already++;
+        if (i !== undefined) oldPerDay[i]++;
       }
-      return { key: d.key, label: d.label, value, perDay };
+      return { key: d.key, label: d.label, value, perDay, ...(d.key === "follow" ? { already, lastAlready: lastOf(oldPerDay).map((n) => n ?? 0) } : {}) };
     });
     return {
       key,
       stages: [
         ...(comment ? [{ key: "views", label: "Views", value: known.length ? known.reduce((x, y) => x + y, 0) : null, last: lately }] : []),
-        ...counted.map(({ key, label, value, perDay }) => ({ key, label, value, last: lastOf(perDay) })),
+        ...counted.map(({ perDay, ...s }) => ({ ...s, last: lastOf(perDay) })),
       ],
       daily: [
         ...(comment ? [{ key: "views", label: "Views", perDay: addDays(viewed.flatMap((id) => (viewDays[id] ? [viewDays[id]] : [])), days.length) }] : []),
@@ -127,7 +136,8 @@ function merge(key: string, list: Funnel[], views: Stage | undefined): Funnel {
     if (!same && !GENERAL[k]) continue; // two different buttons
     places.forEach((p, i) => { at[i] = p; });
     if (k === "views") { if (views) stages.push(views); continue; }
-    stages.push({ key: k, label: same ? label : k === "start" && !all.every((s) => s.label.startsWith("Commented")) ? "Wrote to you" : GENERAL[k], value: all.reduce((n, s) => n + (s.value ?? 0), 0), last: PERIODS.map((_, p) => all.reduce((n, s) => n + (s.last?.[p] ?? 0), 0)) });
+    stages.push({ key: k, label: same ? label : k === "start" && !all.every((s) => s.label.startsWith("Commented")) ? "Wrote to you" : GENERAL[k], value: all.reduce((n, s) => n + (s.value ?? 0), 0), last: PERIODS.map((_, p) => all.reduce((n, s) => n + (s.last?.[p] ?? 0), 0)),
+      ...(k === "follow" ? { already: all.reduce((n, s) => n + (s.already ?? 0), 0), lastAlready: PERIODS.map((_, p) => all.reduce((n, s) => n + (s.lastAlready?.[p] ?? 0), 0)) } : {}) });
   }
   return { key, stages, daily: [] };
 }
@@ -152,6 +162,37 @@ export function together<T extends { funnels: Funnel[]; comment: boolean; anyPos
     last: PERIODS.map((_, p) => known.reduce<number | null>((n, s) => (n === null || s.last?.[p] == null ? null : n + s.last[p]!), known.length ? 0 : null)),
   };
   return { comment, funnels: [merge("", list.map((a) => a.funnels[0]), views), ...[...byReel].map(([key, f]) => merge(key, f, viewsOf(f[0])))] };
+}
+
+const ABOUT_START: Record<string, string> = {
+  "Commented the word": "Comments with your keyword that started the automation.",
+  Commented: "Comments that started the automation.",
+  "Replied to your story": "Story replies that started the automation.",
+  "Opened your link": "Times someone started the automation through your DM link.",
+  "Sent you the word": "DMs with your keyword that started the automation.",
+  "Sent you a DM": "DMs that started the automation.",
+};
+const ABOUT: Record<string, string> = {
+  opened: "People who tapped a button in your first DM, or replied to it.",
+  email: "People who gave you their email address in this chat.",
+  newsletter: "People who agreed to get emails from you.",
+  link: "People who opened the link in your DM.",
+  bought: "People who bought something through your link.",
+};
+
+/** What the number of a stage means, in one sentence. The stage comes from during(), so its numbers belong to the chosen period. */
+export function aboutStage(s: Stage, period: Period | "" = ""): string {
+  if (s.key === "views") return s.value === null ? "Instagram gives no views for this." : period ? "How often this was viewed in this period." : "How often this was viewed since it was posted.";
+  if (s.key === "start") return ABOUT_START[s.label] ?? "Comments and messages that started the automation.";
+  if (s.key === "follow") {
+    if (!s.value || s.already === undefined) return "People who follow you: they already did, or they did after the app asked.";
+    const asked = s.value - s.already;
+    if (!asked) return s.value === 1 ? "This person already followed you." : `All ${s.value.toLocaleString("en")} already followed you.`;
+    if (!s.already) return s.value === 1 ? "This person followed you after the app asked." : `All ${s.value.toLocaleString("en")} followed you after the app asked.`;
+    return `${s.already.toLocaleString("en")} already followed you, ${asked.toLocaleString("en")} followed after the app asked.`;
+  }
+  if (s.key.startsWith("next")) return s.label === "Chose a button" ? "People who tapped one of the buttons in your DM." : `People who tapped ${s.label.replace(/^Tapped /, "")} in your DM.`;
+  return ABOUT[s.key] ?? "";
 }
 
 /** "0.42%", "3.1%", "48%"; "–" when there is nothing to compare. More than everyone (an earlier step was skipped) shows as 100%+. */

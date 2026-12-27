@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import { withAccount } from "@/lib/account-scope";
+import { accounts } from "@/lib/accounts";
 import { appUrl } from "@/lib/email";
 import { forgetPerson } from "@/lib/forget";
 import { parseSignedRequest } from "@/lib/meta-signed-request";
@@ -9,8 +11,10 @@ export async function POST(req: Request) {
   const form = await req.formData();
   const data = parseSignedRequest(String(form.get("signed_request") || ""));
   if (!data?.user_id) return new Response("Invalid signed_request", { status: 400 });
-  const problem = await forgetPerson(String(data.user_id));
-  if (problem) return new Response("Not deleted, try again", { status: 500 });
+  for (const a of await accounts()) {
+    const problem = await withAccount(a.id, () => forgetPerson(String(data.user_id)));
+    if (problem) return new Response("Not deleted, try again", { status: 500 });
+  }
   const code = crypto.randomBytes(8).toString("hex");
   return Response.json({ url: `${appUrl()}/api/meta/data-deletion?code=${code}`, confirmation_code: code });
 }

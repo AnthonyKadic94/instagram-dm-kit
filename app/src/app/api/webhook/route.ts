@@ -1,4 +1,5 @@
 import { after } from "next/server";
+import { accountOfInstagram, UnknownAccount } from "@/lib/accounts";
 import { db } from "@/lib/supabase/admin";
 import { verifySignature } from "@/lib/instagram";
 import { dedupeKey, type WebhookPayload } from "@/lib/engine";
@@ -45,7 +46,9 @@ export async function POST(req: Request) {
   const saved: { id: number; payload: WebhookPayload }[] = [];
   let lost = false;
   for (const p of singles) {
-    const { data, error } = await db().from("webhook_events").insert({ payload: p, dedupe_key: dedupeKey(p), attempts: 1 }).select("id").single();
+    const account = await accountOfInstagram(p.entry?.[0]?.id).catch((e) => (e instanceof UnknownAccount ? null : 1)); // could not look it up: saved anyway, and tried again later
+    if (account === null) continue; // an account the owner removed: nothing of it is kept
+    const { data, error } = await db().from("webhook_events").insert({ payload: p, dedupe_key: dedupeKey(p, account), attempts: 1 }).select("id").single();
     if (data) saved.push({ id: data.id, payload: p });
     else if (error && error.code !== "23505") { // 23505 = duplicate, ignore
       lost = true;

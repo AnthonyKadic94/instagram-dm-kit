@@ -1,6 +1,8 @@
 import "server-only";
+import { currentAccount } from "./accounts";
 import { db } from "./supabase/admin";
 import * as ig from "./instagram";
+import { dedupeKey } from "./engine";
 import { processStoredEvent } from "./queue";
 import { mediaIds, type Automation } from "./types";
 
@@ -38,18 +40,21 @@ export async function catchMissedComments(now = Date.now()): Promise<number> {
   const recent = lists.flat().sort((a, b) => a.at - b.at);
   if (!recent.length) return 0;
 
-  const { data: known, error } = await db().from("webhook_events").select("dedupe_key").in("dedupe_key", recent.map((c) => `c:${c.id}`));
+  const account = await currentAccount();
+  const { igUserId } = await ig.getCreds();
+  const payloadOf = (c: (typeof recent)[number]) => ({ object: "instagram", entry: [{ id: igUserId, changes: [{ field: "comments", value: { id: c.id, text: c.text, from: c.from, media: { id: c.mediaId } } }] }] });
+  const keyOf = (c: (typeof recent)[number]) => dedupeKey(payloadOf(c), account)!;
+  const { data: known, error } = await db().from("webhook_events").select("dedupe_key").in("dedupe_key", recent.map(keyOf));
   if (error) throw new Error(error.message); // without this list everybody would seem to be missed
   const came = new Set((known || []).map((k) => k.dedupe_key));
 
   const ids: number[] = [];
-  for (const c of recent.filter((c) => !came.has(`c:${c.id}`)).slice(0, COMMENTS)) {
+  for (const c of recent.filter((c) => !came.has(keyOf(c))).slice(0, COMMENTS)) {
     // Someone whose data was deleted: their comment did come in, it was only wiped here.
     const { data: counted, error: unsure } = await db().from("events").select("id").eq("type", "comment_received").contains("meta", { comment_id: c.id }).limit(1);
     if (unsure || counted?.length) continue;
-    const payload = { object: "instagram", entry: [{ id: "", changes: [{ field: "comments", value: { id: c.id, text: c.text, from: c.from, media: { id: c.mediaId } } }] }] };
     // dedupe_key is unique: if Instagram's own message comes in at this moment, only one of the two is saved.
-    const { data: saved } = await db().from("webhook_events").insert({ payload, dedupe_key: `c:${c.id}`, attempts: 0 }).select("id").single();
+    const { data: saved } = await db().from("webhook_events").insert({ payload: payloadOf(c), dedupe_key: keyOf(c), attempts: 0 }).select("id").single();
     if (saved) ids.push(saved.id);
   }
   await Promise.all(ids.map((id) => processStoredEvent(id)));

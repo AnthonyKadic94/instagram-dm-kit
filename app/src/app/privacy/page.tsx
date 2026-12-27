@@ -1,3 +1,5 @@
+import { withAccount } from "@/lib/account-scope";
+import { accounts } from "@/lib/accounts";
 import { cleanDetails, ownerDetails } from "@/lib/details";
 import { db } from "@/lib/supabase/admin";
 
@@ -10,10 +12,18 @@ export const metadata = { title: "Privacy Policy" };
  * This is a solid starting template, not legal advice: have it reviewed for your situation.
  */
 export default async function Privacy() {
-  const [{ data: s }, details] = await Promise.all([db().from("settings").select("ig_username, retention_days").eq("id", 1).single(), ownerDetails(db()).catch(() => cleanDetails({}))]); // this page always has to open
-  const account = s?.ig_username ? `@${s.ig_username} on Instagram` : "the Instagram account that sent you here";
+  // One page for all Instagram accounts of the owner. It always has to open, whatever goes wrong.
+  const list = await accounts().catch(() => [{ id: 1 }]);
+  const all = await Promise.all(list.map(({ id }) => withAccount(id, async () => {
+    const [{ data: s }, details] = await Promise.all([db().from("settings").select("ig_username, retention_days").eq("id", 1).single(), ownerDetails(db()).catch(() => cleanDetails({}))]);
+    return { username: s?.ig_username as string | undefined, days: (s?.retention_days as number | undefined) ?? 730, details };
+  })));
+  const names = all.flatMap((a) => (a.username ? [`@${a.username}`] : [])).join(" and ");
+  const account = names ? `${names} on Instagram` : "the Instagram account that sent you here";
+  const details = all.find((a) => a.details.name)?.details ?? all[0].details;
+  const others = all.filter((a) => a.username && a.details.name && a.details.name !== details.name);
   const controller = [details.name || `The owner of ${account}`, details.address].filter(Boolean).join(", ");
-  const days = s?.retention_days ?? 730;
+  const days = Math.max(...all.map((a) => a.days));
 
   return (
     <main className="max-w-2xl mx-auto px-6 py-12 text-sm leading-relaxed space-y-4 text-ink">
@@ -22,10 +32,12 @@ export default async function Privacy() {
 
       <h2 className="font-semibold text-base pt-2">Who we are</h2>
       <p>{controller} (“we”) is the controller of the personal data described here. Contact: {details.email || `send a message to ${account}`}.</p>
+      {all.length > 1 && names && <p>This page is for {names}.</p>}
+      {others.map((a) => <p key={a.username}>For @{a.username}, the controller is {[a.details.name, a.details.address].filter(Boolean).join(", ")}. Contact: {a.details.email || `send a message to @${a.username}`}.</p>)}
 
       <h2 className="font-semibold text-base pt-2">What we collect and why</h2>
       <ul className="list-disc pl-5 space-y-1">
-        <li><b>Instagram interaction data</b>: your Instagram-scoped ID, username, name, profile picture, whether you follow {s?.ig_username ? `@${s.ig_username}` : "our account"}, your comment and the messages you send us. Purpose: to reply to your comment or message and send you what you asked for. Legal basis: Art. 6(1)(b) GDPR (your request) and 6(1)(f) (our legitimate interest in answering messages).</li>
+        <li><b>Instagram interaction data</b>: your Instagram-scoped ID, username, name, profile picture, whether you follow {names || "our account"}, your comment and the messages you send us. Purpose: to reply to your comment or message and send you what you asked for. Legal basis: Art. 6(1)(b) GDPR (your request) and 6(1)(f) (our legitimate interest in answering messages).</li>
         <li><b>Email address</b>: only if you give it to us in the chat. Purpose: to email you the resource you requested. Legal basis: Art. 6(1)(b) GDPR.</li>
         <li><b>Newsletter</b>: only if you say “yes” in the chat when we ask if we may email you. We store when you said yes and what we asked. We send newsletters through a separate mailing service, which receives your name and email address for that purpose. Legal basis: your consent, Art. 6(1)(a) GDPR. You can withdraw it at any time with the unsubscribe link in every email.</li>
         <li><b>Basic analytics</b>: whether a link we sent was opened, to measure what content is useful (Art. 6(1)(f)).</li>

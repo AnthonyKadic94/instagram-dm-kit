@@ -1,4 +1,5 @@
 import "server-only";
+import { firstAccountOnly } from "./accounts";
 import * as ig from "./instagram";
 import { appUrl } from "./email";
 import { fill } from "./variables";
@@ -76,7 +77,7 @@ export function fitBytes(text: string, max: number) {
 }
 
 export async function profileUrl() {
-  const u = (await ig.getCreds()).username || process.env.IG_USERNAME || "";
+  const u = (await ig.getCreds()).username || (await firstAccountOnly(process.env.IG_USERNAME)) || "";
   return `https://www.instagram.com/${u}`;
 }
 

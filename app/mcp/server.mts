@@ -15,6 +15,7 @@ import { clashOf } from "../src/lib/clash";
 import { addTriggers, liveStarters, otherTriggers, saveTriggers, sortTriggers, withTriggers } from "../src/lib/triggers";
 import { complete, MISSING, missingSetup, ownerDetails } from "../src/lib/details";
 import { waitHours } from "../src/lib/wait";
+import { fixedAccount, scopedFetch, withAccount } from "../src/lib/account-scope";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 try {
@@ -23,8 +24,29 @@ try {
   /* env may come from the shell instead */
 }
 
-const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SECRET_KEY!, { auth: { persistSession: false } });
+const connect = (fetch?: typeof globalThis.fetch) => createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SECRET_KEY!, { auth: { persistSession: false }, ...(fetch ? { global: { fetch } } : {}) });
+const all = connect(); // every Instagram account: only to look up which ones there are
+let several = false; // the database knows accounts
+const db = connect(scopedFetch(async () => (several ? fixedAccount() ?? 1 : null)));
 const server = new McpServer({ name: "ig-dm-automation", version: "1.0.0" });
+
+/** The Instagram accounts in the app. They are strictly apart, so with more than one every tool has to be told which one it is for. */
+async function accountList() {
+  const [first, more] = await Promise.all([all.from("settings").select("*").eq("id", 1).single(), all.from("account_settings").select("id, ig_username, removed_at").order("id")]);
+  several = !more.error;
+  if (more.error && !["42P01", "PGRST205"].includes(more.error.code)) throw new Error(more.error.message);
+  return [first.data ?? { id: 1 }, ...(more.data || [])].filter((r) => !r.removed_at).map((r) => ({ id: r.id as number, name: (r.ig_username as string | null) || "" }));
+}
+const plainRegister = server.registerTool.bind(server) as (name: string, about: object, work: (input: never, extra: never) => unknown) => unknown;
+const ACCOUNT = z.string().optional().describe("Instagram username of the owner's account this is for. Required when the app has more than one account; ask the owner if it isn't clear.");
+server.registerTool = ((name: string, about: { inputSchema?: object }, work: (input: never, extra: never) => unknown) =>
+  plainRegister(name, { ...about, inputSchema: { ...about.inputSchema, account: ACCOUNT } }, async ({ account, ...input }: { account?: string }, extra: never) => {
+    const list = await accountList();
+    const wanted = account?.replace(/^@/, "").toLowerCase();
+    const found = wanted ? list.find((a) => a.name.toLowerCase() === wanted) : list.length === 1 ? list[0] : undefined;
+    if (!found) return fail(`Say for which Instagram account this is: ${list.map((a) => `@${a.name}`).join(", ")}.`);
+    return withAccount(found.id, () => work(input as never, extra));
+  })) as typeof server.registerTool;
 
 const ok = (data: unknown) => ({ content: [{ type: "text" as const, text: typeof data === "string" ? data : JSON.stringify(data, null, 2) }] });
 /** Names, messages and captions can be written by anyone. */
@@ -221,7 +243,8 @@ server.registerTool(
 
 async function creds() {
   const { data } = await db.from("settings").select("access_token, ig_user_id").eq("id", 1).single();
-  return { token: data?.access_token || process.env.IG_ACCESS_TOKEN, userId: data?.ig_user_id || process.env.IG_USER_ID };
+  const first = (fixedAccount() ?? 1) === 1; // the settings in .env.local belong to the first account
+  return { token: data?.access_token || (first && process.env.IG_ACCESS_TOKEN), userId: data?.ig_user_id || (first && process.env.IG_USER_ID) };
 }
 
 async function mediaInfo(id: string) {

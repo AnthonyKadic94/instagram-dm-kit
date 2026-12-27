@@ -1,3 +1,5 @@
+import { withAccount } from "@/lib/account-scope";
+import { accountOfRow } from "@/lib/accounts";
 import { db } from "@/lib/supabase/admin";
 import { track } from "@/lib/engine-data";
 import { simplePage } from "@/lib/simple-page";
@@ -14,7 +16,12 @@ export async function GET(req: Request) {
 /** The button on the page, and the unsubscribe button in Gmail and Apple Mail (RFC 8058). */
 export async function POST(req: Request) {
   const t = token(req);
-  const { data: c } = t ? await db().from("contacts").select("id").eq("unsubscribe_token", t).maybeSingle() : { data: null };
+  const account = t ? await accountOfRow("contacts", "unsubscribe_token", t) : null;
+  return t && account !== null ? withAccount(account, () => unsubscribe(t)) : invalid();
+}
+
+async function unsubscribe(t: string) {
+  const { data: c } = await db().from("contacts").select("id").eq("unsubscribe_token", t).maybeSingle();
   if (!c) return invalid();
   await db().from("contacts").update({ newsletter_status: "unsubscribed" }).eq("id", c.id);
   await track("newsletter_unsubscribed", { contact_id: c.id });

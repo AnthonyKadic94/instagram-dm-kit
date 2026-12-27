@@ -1,5 +1,6 @@
 import "server-only";
 import { Resend } from "resend";
+import { firstAccountOnly } from "./accounts";
 import { ownerDetails } from "./details";
 import { db } from "./supabase/admin";
 
@@ -47,8 +48,8 @@ function layout(inner: string, footer: string) {
 async function from() {
   const [{ data }, details] = await Promise.all([db().from("settings").select("email_from, email_reply_to, brand_name").eq("id", 1).single(), ownerDetails(db()).catch(() => null)]);
   return {
-    from: data?.email_from || process.env.EMAIL_FROM || "",
-    replyTo: data?.email_reply_to || process.env.EMAIL_REPLY_TO || undefined,
+    from: data?.email_from || (await firstAccountOnly(process.env.EMAIL_FROM)) || "",
+    replyTo: data?.email_reply_to || (await firstAccountOnly(process.env.EMAIL_REPLY_TO)) || undefined,
     brand: details?.name || (data?.brand_name === "My Business" ? "" : data?.brand_name) || "",
   };
 }

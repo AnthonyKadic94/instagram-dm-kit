@@ -202,6 +202,8 @@ For "Update my Instagram DM app". **Keep it tiny.** The user sees a short list a
 
 **Something doesn't work afterwards?** Vercel: the project → **Deployments** → the version before → **Instant Rollback**.
 
+**"Add my second Instagram account":** both accounts then work in the same app, each with its own automations, inbox, contacts and settings. Whoever can log in to the app can use both, so advise two-step login (Settings). The account must be public and a business or creator account. **USER:** opens the app → **Settings** → **Instagram accounts** → **Add account**. That window goes through all steps, one at a time; the user pastes the code there themselves (never in the chat). Help where they get stuck; the Meta steps are the same as in M7. Removing an account: the bin next to it. That deletes all its data in the app for good, so say that first. Is there no such button, but “Show me how”? Do "Finish the database update".
+
 **"Finish the database update":** run `node kit/setup.mjs migrate`. **Lost the phone with the login codes:** make sure it's really the owner asking, on their own computer, then run `node kit/setup.mjs two-step-off`.
 
 ## When a step fails

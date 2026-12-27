@@ -1,4 +1,6 @@
 import { requireOwner } from "@/lib/auth";
+import { withAccount } from "@/lib/account-scope";
+import { currentAccount } from "@/lib/accounts";
 import { db } from "@/lib/supabase/admin";
 import { after } from "next/server";
 import { profileIsOld, refreshProfile } from "@/lib/engine-data";
@@ -27,7 +29,8 @@ export default async function Inbox(props: PageProps<"/inbox">) {
   const nameless = known.filter((c) => !c.username).slice(0, 8);
   if (nameless.length) await Promise.race([Promise.all(nameless.map(refreshProfile)), new Promise((r) => setTimeout(r, 2500))]);
   const old = known.filter((c) => c.username && profileIsOld(c)).slice(0, 20);
-  if (old.length) after(() => Promise.all(old.map(refreshProfile)));
+  const account = await currentAccount(); // after() runs when the visit is over, and with it the choice of the owner
+  if (old.length) after(() => withAccount(account, () => Promise.all(old.map(refreshProfile))));
 
   const selected = chosen ?? recent?.[0]?.id;
   const msgs = chosen

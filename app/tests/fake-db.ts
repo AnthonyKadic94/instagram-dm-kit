@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* Minimal in-memory stand-in for the Supabase query builder, enough for engine tests. */
 import { randomUUID } from "node:crypto";
+import { fixedAccount, SHARED } from "../src/lib/account-scope";
 import { storage } from "./fake-storage";
 
 type Row = Record<string, any>;
@@ -30,7 +31,7 @@ class Q {
   count = false;
   lim = Infinity;
   ord: [string, boolean][] = [];
-  constructor(public t: string) { tables[t] ||= []; }
+  constructor(public t: string, public split = true) { tables[t] ||= []; tables.account_settings ||= []; }
   select(_c?: string, o?: { count?: string; head?: boolean }) { if (this.op !== "select") this.returning = true; if (o?.head) this.head = true; if (o?.count) this.count = true; return this; }
   insert(p: any) { this.op = "insert"; this.payload = p; return this; }
   update(p: any) { this.op = "update"; this.payload = p; return this; }
@@ -52,13 +53,23 @@ class Q {
   maybeSingle() { this.wantSingle = 2; return this; }
   then(res: (v: any) => any, rej?: any) { return Promise.resolve(this.run()).then(res, rej); }
   run() {
+    // The same split as src/lib/account-scope.ts. Rows without an account are from before there were more: account 1.
+    const account = fixedAccount() ?? 1;
+    if (this.split && !SHARED.includes(this.t)) {
+      if (this.t === "settings") {
+        if (account > 1) { this.t = "account_settings"; this.filters = [(r) => r.id === account]; }
+      } else {
+        this.filters.push((r) => (r.account ?? 1) === account);
+        if (this.op === "insert") this.payload = Array.isArray(this.payload) ? this.payload.map((p: Row) => ({ ...p, account })) : { ...this.payload, account };
+      }
+    }
     const rows = tables[this.t];
     const match = (r: Row) => this.filters.every((f) => f(r));
     let out: Row[] = [];
     if (this.op === "insert") {
       const list = Array.isArray(this.payload) ? this.payload : [this.payload];
       for (const p of list) {
-        if (this.t === "contacts" && rows.some((r) => r.igsid === p.igsid)) return { data: null, error: { code: "23505", message: "dup" } };
+        if (this.t === "contacts" && rows.some((r) => r.igsid === p.igsid && (r.account ?? 1) === (p.account ?? 1))) return { data: null, error: { code: "23505", message: "dup" } };
         if (this.t === "webhook_events" && p.dedupe_key && rows.some((r) => r.dedupe_key === p.dedupe_key)) return { data: null, error: { code: "23505", message: "dup" } };
         const row = { ...(defaults[this.t]?.() || {}), id: defaults[this.t] ? undefined : seq++, created_at: new Date().toISOString(), ...p };
         if (row.id === undefined) row.id = defaults[this.t]!().id;
@@ -86,4 +97,7 @@ class Q {
 
 export function db() {
   return { from: (t: string) => new Q(t), rpc: async () => ({ data: [], error: null }), storage };
+}
+export function allDb() {
+  return { from: (t: string) => new Q(t, false) };
 }

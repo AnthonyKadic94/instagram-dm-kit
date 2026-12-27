@@ -124,7 +124,7 @@ function Paper({ colors, go, focus }: { colors: string; go: boolean; focus: numb
 export const stageColor = (i: number, stages: number) => COLORS[Math.round((i / Math.max(1, stages - 1)) * (COLORS.length - 1))];
 
 /** A strip of paper that winds its way down. The shape is always the same; only the numbers next to it change. */
-export function FunnelRibbon({ stages, picked, onPick }: { stages: Stage[]; /** Stage shown in the chart below. */ picked?: string | null; onPick?: (key: string) => void }) {
+export function FunnelRibbon({ stages, picked, onPick, action = "Show" }: { stages: Stage[]; /** Stage explained below the funnel. */ picked?: string | null; onPick?: (key: string) => void; /** What a tap does, for screen readers. */ action?: string }) {
   const [over, setOver] = useState<string | null>(null);
   const focus = stages.findIndex((s) => s.key === (over ?? picked));
   const { ref, seen } = useSeen<HTMLDivElement>();
@@ -197,7 +197,7 @@ export function FunnelRibbon({ stages, picked, onPick }: { stages: Stage[]; /** 
                 key={s.key}
                 type="button"
                 aria-pressed={picked === s.key}
-                aria-label={`Show per day in the chart: ${s.label}`}
+                aria-label={`${action}: ${s.label}`}
                 className="group absolute inset-x-0 cursor-pointer outline-none"
                 style={{ top, height: (i === n - 1 ? height : middle(i) + STEP / 2) - top }}
                 onClick={() => onPick(s.key)}

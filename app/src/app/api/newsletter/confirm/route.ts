@@ -1,3 +1,5 @@
+import { withAccount } from "@/lib/account-scope";
+import { accountOfRow } from "@/lib/accounts";
 import { db } from "@/lib/supabase/admin";
 import { track } from "@/lib/engine-data";
 import { simplePage } from "@/lib/simple-page";
@@ -13,7 +15,12 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   const t = token(req);
-  const { data: c } = t ? await db().from("contacts").select("id, newsletter_status").eq("unsubscribe_token", t).maybeSingle() : { data: null };
+  const account = t ? await accountOfRow("contacts", "unsubscribe_token", t) : null;
+  return t && account !== null ? withAccount(account, () => confirm(t)) : invalid();
+}
+
+async function confirm(t: string) {
+  const { data: c } = await db().from("contacts").select("id, newsletter_status").eq("unsubscribe_token", t).maybeSingle();
   if (!c) return invalid();
   if (c.newsletter_status !== "subscribed") {
     await db().from("contacts").update({ newsletter_status: "subscribed", newsletter_confirmed_at: new Date().toISOString() }).eq("id", c.id);

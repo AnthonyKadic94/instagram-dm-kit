@@ -33,7 +33,7 @@ const reset = () => { calls = []; tables.settings = [{ id: 1, access_token: null
 
 for (strict of [false, true]) {
   reset();
-  assert.equal(await finishConnect("good"), "mybiz");
+  assert.deepEqual(await finishConnect("good"), { account: 1, username: "mybiz" });
   assert.equal(tables.settings[0].access_token, "tok");
   assert.equal(tables.settings[0].ig_user_id, "BIZ");
   assert.equal(calls.at(-1), "/BIZ/subscribed_apps", "notifications are switched on");

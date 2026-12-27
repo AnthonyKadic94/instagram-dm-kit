@@ -1,5 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
+import { withAccount } from "./account-scope";
+import { accounts, currentAccount } from "./accounts";
 import { appUrl } from "./email";
 import { db } from "./supabase/admin";
 import { attachmentType, FILE_MAX, fileProblem, itemProblem, mimeOf, type LibraryEntry, type LibraryInput, type LibraryItem } from "./library-items";
@@ -9,21 +11,23 @@ import { attachmentType, FILE_MAX, fileProblem, itemProblem, mimeOf, type Librar
  *   files/<uuid>/<name>   the files
  *   index/<time>.json     the list. Every change writes a new list (stored files are cached, so overwriting one can
  *                         show old contents); the last few are kept as a safety copy.
+ * Each Instagram account after the first has its own folder with those two in it: account-<n>/
  */
 const BUCKET = "library";
 const KEEP = 5;
 const store = () => db().storage.from(BUCKET);
+const folder = async () => { const n = await currentAccount(); return n === 1 ? "" : `account-${n}/`; };
 const missing = (e: { message?: string } | null) => /bucket not found/i.test(e?.message || "");
 
 const href = (i: LibraryItem) => (i.kind === "text" ? null : `${appUrl()}/f/${i.id}`);
 
 async function readIndex(): Promise<{ items: LibraryItem[]; files: string[] }> {
-  const { data, error } = await store().list("index", { limit: 100, sortBy: { column: "name", order: "desc" } });
+  const { data, error } = await store().list(`${await folder()}index`, { limit: 100, sortBy: { column: "name", order: "desc" } });
   if (error && !missing(error)) throw new Error(`The library could not be read: ${error.message}`);
   const files = (data || []).map((f) => f.name).filter((n) => /^\d+\.json$/.test(n)).sort().reverse();
   if (!files.length) return { items: [], files };
   // An unreadable list must never look like an empty one: the next save would then wipe it.
-  const { data: blob, error: failed } = await store().download(`index/${files[0]}`);
+  const { data: blob, error: failed } = await store().download(`${await folder()}index/${files[0]}`);
   if (failed || !blob) throw new Error(`The library could not be read: ${failed?.message || "no data"}`);
   return { items: JSON.parse(await blob.text()) as LibraryItem[], files };
 }
@@ -36,10 +40,10 @@ async function ensureBucket() {
 async function writeIndex(items: LibraryItem[], older: string[]) {
   if (!older.length) await ensureBucket();
   const time = Math.max(Date.now(), older[0] ? parseInt(older[0]) + 1 : 0);
-  const { error } = await store().upload(`index/${time}.json`, JSON.stringify(items), { contentType: "application/json", upsert: false });
+  const { error } = await store().upload(`${await folder()}index/${time}.json`, JSON.stringify(items), { contentType: "application/json", upsert: false });
   if (error) throw new Error(`Could not save: ${error.message}`);
-  const old = older.slice(KEEP - 1).map((n) => `index/${n}`);
-  if (old.length) await store().remove(old);
+  const old = older.slice(KEEP - 1);
+  if (old.length) { const at = await folder(); await store().remove(old.map((n) => `${at}index/${n}`)); }
 }
 
 export async function listLibrary(): Promise<LibraryEntry[]> {
@@ -52,6 +56,15 @@ export async function libraryItem(id: string): Promise<LibraryEntry | null> {
   return found ? { ...found, href: href(found) } : null;
 }
 
+/** For the public address /f/<id>: a visitor hasn't chosen an account, so look in all of them. */
+export async function publicItem(id: string): Promise<LibraryEntry | null> {
+  for (const a of await accounts()) {
+    const found = await withAccount(a.id, () => libraryItem(id));
+    if (found) return found;
+  }
+  return null;
+}
+
 /** A one-time address the browser uploads to directly: files are too big to pass through the app itself. */
 export async function prepareUpload(name: string, size: number): Promise<{ url: string; path: string; mime: string }> {
   const problem = fileProblem(name, size);
@@ -59,7 +72,7 @@ export async function prepareUpload(name: string, size: number): Promise<{ url: 
   await ensureBucket();
   const dot = name.lastIndexOf(".");
   const base = name.slice(0, dot).normalize("NFKD").replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "file";
-  const path = `files/${randomUUID()}/${base}${name.slice(dot).toLowerCase()}`;
+  const path = `${await folder()}files/${randomUUID()}/${base}${name.slice(dot).toLowerCase()}`;
   const { data, error } = await store().createSignedUploadUrl(path);
   if (error || !data) throw new Error(`Could not prepare the upload: ${error?.message}`);
   return { url: data.signedUrl, path, mime: mimeOf(name)! };
@@ -74,7 +87,8 @@ export async function saveItem(input: LibraryInput): Promise<LibraryEntry> {
 
   let file = input.kind === "file" ? before?.file : undefined;
   if (input.kind === "file" && input.file && input.file.path !== file?.path) {
-    if (!/^files\/[0-9a-f-]{36}\/[\w-]+\.\w+$/.test(input.file.path)) throw new Error("Choose the file again.");
+    const at = await folder();
+    if (!input.file.path.startsWith(at) || !/^files\/[0-9a-f-]{36}\/[\w-]+\.\w+$/.test(input.file.path.slice(at.length))) throw new Error("Choose the file again.");
     const { data, error } = await store().info(input.file.path);
     if (error || !data) throw new Error("The upload didn't arrive. Try again.");
     file = { path: input.file.path, name: input.file.name.slice(0, 120), size: data.size ?? 0, mime: mimeOf(input.file.path)! };
@@ -125,4 +139,23 @@ export async function fileUrl(path: string, seconds = 3600): Promise<string> {
   const { data, error } = await store().createSignedUrl(path, seconds);
   if (error || !data) throw new Error(error?.message || "File not found");
   return data.signedUrl;
+}
+
+/** Deletes all files and the list of this account. For taking an account out of the app. */
+export async function emptyLibrary() {
+  const at = await folder();
+  const look = async (dir: string) => {
+    const { data, error } = await store().list(dir, { limit: 100 });
+    if (error && !missing(error)) throw new Error(`The library could not be read: ${error.message}`);
+    return (data || []).map((e) => ({ path: `${dir}/${e.name}`, isFolder: !e.id }));
+  };
+  for (const dir of [`${at}files`, `${at}index`]) {
+    for (let round = 0; ; round++) {
+      const found = await look(dir);
+      const paths = (await Promise.all(found.map(async (e) => (e.isFolder ? (await look(e.path)).map((f) => f.path) : [e.path])))).flat();
+      if (!paths.length) break;
+      const { error } = await store().remove(paths);
+      if (error || round > 200) throw new Error(`The library could not be emptied: ${error?.message || "files stay behind"}`);
+    }
+  }
 }

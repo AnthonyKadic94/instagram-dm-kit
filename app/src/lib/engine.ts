@@ -1,4 +1,6 @@
 import "server-only";
+import { withAccount } from "./account-scope";
+import { accountOfInstagram, firstAccountOnly } from "./accounts";
 import { db } from "./supabase/admin";
 import * as ig from "./instagram";
 import { fill } from "./variables";
@@ -55,15 +57,26 @@ export type WebhookPayload = {
 
 export async function processPayload(payload: WebhookPayload) {
   for (const entry of payload.entry || []) {
-    for (const change of entry.changes || []) {
-      if (change.field === "comments" || change.field === "live_comments") await handleComment(change.value);
-    }
-    for (const ev of entry.messaging || []) await handleMessaging(ev);
+    // Instagram says for which of the owner's accounts it is. Everything below only sees that account.
+    await withAccount(await accountOfInstagram(entry.id), async () => {
+      for (const change of entry.changes || []) {
+        if (change.field === "comments" || change.field === "live_comments") await handleComment(change.value);
+      }
+      for (const ev of entry.messaging || []) await handleMessaging(ev);
+    });
   }
 }
 
-/** Unique key per webhook event so Meta's retries don't trigger flows twice. */
-export function dedupeKey(payload: WebhookPayload): string | null {
+/**
+ * Unique key per webhook event so Meta's retries don't trigger flows twice. A comment on a post that two accounts share comes in once
+ * for each of them, with the same number: those are two.
+ */
+export function dedupeKey(payload: WebhookPayload, account = 1): string | null {
+  const key = eventKey(payload);
+  return key && account > 1 ? `${key}@${account}` : key;
+}
+
+function eventKey(payload: WebhookPayload): string | null {
   const e = payload.entry?.[0];
   const c = e?.changes?.[0];
   const commentId = c?.value?.id || c?.value?.comment_id;
@@ -89,7 +102,7 @@ async function handleComment(v: CommentValue) {
     db().from("runs").select("id").eq("comment_id", commentId).limit(1),
     db().from("automations").select("*").eq("active", true).eq("trigger_type", "comment"),
   ]);
-  const own = s?.ig_user_id || process.env.IG_USER_ID;
+  const own = s?.ig_user_id || (await firstAccountOnly(process.env.IG_USER_ID));
   if (v.from.id === own || (s?.ig_username && v.from.username === s.ig_username)) return; // our own replies
 
   if (started?.length) return;
@@ -183,7 +196,7 @@ async function handleMessaging(ev: MessagingEvent) {
   const [, tapped, action] = (ev.postback?.payload || ev.message?.quick_reply?.payload || "").match(/^RUN:([^:]+):([^:]+)/) || [];
   const conversation = tapped ? loadRun(tapped) : null;
   const s = await settings();
-  const own = s?.ig_user_id || process.env.IG_USER_ID;
+  const own = s?.ig_user_id || (await firstAccountOnly(process.env.IG_USER_ID));
   if (!igsid || igsid === own) return;
 
   const contact = await upsertContact(igsid, { last_inbound_at: new Date().toISOString() });

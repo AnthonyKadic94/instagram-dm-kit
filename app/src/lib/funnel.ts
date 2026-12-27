@@ -15,7 +15,7 @@ const AT_ONCE = 8;
 async function events(ids: string[]) {
   type Row = FunnelEvent & { automation_id: string };
   const page = async (n: number) => {
-    const { data, error } = await db().from("events").select("type, media_id, run_id, contact_id, automation_id, created_at, tap:meta->tap").in("automation_id", ids).in("type", TYPES).order("id", { ascending: true }).range(n * PAGE, (n + 1) * PAGE - 1);
+    const { data, error } = await db().from("events").select("type, media_id, run_id, contact_id, automation_id, created_at, tap:meta->tap, already:meta->already").in("automation_id", ids).in("type", TYPES).order("id", { ascending: true }).range(n * PAGE, (n + 1) * PAGE - 1);
     if (error) throw new Error(error.message);
     return (data || []) as Row[];
   };

@@ -25,6 +25,11 @@ import { fileUrl, libraryItem } from "@/lib/library";
 import { attachmentType, textProblem } from "@/lib/library-items";
 import * as ig from "@/lib/instagram";
 import { forgetPerson } from "@/lib/forget";
+import { withAccount } from "@/lib/account-scope";
+import { accounts, currentAccount } from "@/lib/accounts";
+import { accountSize, removeAccount } from "@/lib/remove-account";
+import { chooseAccount } from "@/lib/choose-account";
+import { saveConnection } from "@/lib/connect";
 import { HIDE_COOKIE, MENU_COOKIE, type MenuPlace } from "@/lib/theme";
 
 /** Settings > Hide sensitive data. */
@@ -300,24 +305,55 @@ export async function sendManualReply(contactId: string, text: string, replaces?
 
 // ------------------------------------------------------------------ settings
 
-/** A new Instagram token. Only saved when Instagram accepts it. */
+/** A new Instagram token, for this account or for another one (add). Only saved when Instagram accepts it. */
 export async function saveToken(formData: FormData) {
   await requireOwner();
   const token = String(formData.get("access_token") || "").trim();
   if (!token) redirect(`/settings?error=${encodeURIComponent("Paste a token first.")}`);
-  let me;
+  let problem: string | undefined;
   try {
-    me = await ig.getTokenAccount(token);
+    await saveConnection(token, false);
   } catch (e) {
-    redirect(`/settings?error=${encodeURIComponent(`Token check failed: ${String(e)}`)}`);
+    problem = `Not saved: ${e instanceof Error ? e.message : e}`;
   }
-  // Unified Login system-user tokens don't expire.
-  const { error } = await db().from("settings").update({ access_token: token, ig_user_id: me.id, ig_username: me.username, token_expires_at: null, updated_at: new Date().toISOString() }).eq("id", 1);
-  if (error) redirect(`/settings?error=${encodeURIComponent(`Not saved: ${error.message}`)}`);
-  ig.clearCredsCache();
+  if (problem) redirect(`/settings?error=${encodeURIComponent(problem)}`);
   revalidateTag(ig.IG_CACHE_TAG, { expire: 0 }); // new token or account: show it right away
   revalidatePath("/", "layout");
   redirect("/settings?saved=1");
+}
+
+/** Settings > Instagram accounts > Add account. The window stays open, so it gets an answer instead of another page. */
+export async function addAccount(token: string): Promise<{ id: number; name: string; problem?: string } | { error: string }> {
+  await requireOwner();
+  if (typeof token !== "string" || !token.trim()) return { error: "Paste the code first." };
+  try {
+    const { account, username } = await saveConnection(token.trim(), true);
+    revalidateTag(ig.IG_CACHE_TAG, { expire: 0 });
+    const problem = await withAccount(account, ig.subscribeApp).then(() => undefined, (e) => String(e));
+    return { id: account, name: username, problem };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** What is in an account, before it is removed. */
+export async function sizeOfAccount(id: number) {
+  await requireOwner();
+  return (await accounts()).some((a) => a.id === id) ? accountSize(id) : null;
+}
+
+/** Settings > Instagram accounts > the bin. Returns an error text, or else whether everything is deleted already. */
+export async function removeInstagramAccount(id: number): Promise<{ error: string } | { finished: boolean }> {
+  await requireOwner();
+  try {
+    const here = await currentAccount();
+    const finished = await removeAccount(id);
+    if (here === id) await chooseAccount((await accounts(true))[0].id);
+    revalidateTag(ig.IG_CACHE_TAG, { expire: 0 });
+    return { finished };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
 }
 
 export async function saveSettings(formData: FormData) {

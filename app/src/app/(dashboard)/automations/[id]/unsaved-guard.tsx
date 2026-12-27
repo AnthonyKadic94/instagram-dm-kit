@@ -23,7 +23,7 @@ export function useUnsavedGuard(dirty: boolean) {
       history.pushState(null, "", location.href);
       armed.current = true;
     }
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    const warn = (e: BeforeUnloadEvent) => { if (!leaving.current) e.preventDefault(); };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
@@ -61,6 +61,7 @@ export function useUnsavedGuard(dirty: boolean) {
   const leave = (to: Exit) => {
     leaving.current = true;
     setExit(null);
+    if (to !== "back" && to.href.startsWith("/api/")) return location.assign(to.href); // another Instagram account: the whole app loads again
     if (to !== "back") return router.replace(to.href); // replaces the extra entry
     const here = location.pathname;
     history.go(-2);

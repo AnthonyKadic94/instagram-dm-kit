@@ -1,6 +1,11 @@
 import { db } from "@/lib/supabase/admin";
 import { complete, ownerDetails } from "@/lib/details";
-import { emailEnabled } from "@/lib/email";
+import { emailEnabled, senderReady } from "@/lib/email";
+import { accounts, canHaveMore, currentAccount } from "@/lib/accounts";
+import { Avatar } from "@/components/avatar";
+import { AddAccount } from "@/components/add-account";
+import { RemoveAccount } from "@/components/remove-account";
+import { AskClaude } from "@/components/ask-claude";
 import { getMe, type IgAccount } from "@/lib/instagram";
 import { requireOwner } from "@/lib/auth";
 import { getHide, getMenu, getTheme, THEME_COLOR } from "@/lib/theme";
@@ -29,7 +34,7 @@ export const dynamic = "force-dynamic";
 export default async function Settings(props: PageProps<"/settings">) {
   const sp = await props.searchParams;
   // Everything loads at the same time; the Instagram account comes from a short cache.
-  const [{ email }, { data: s }, igResult, { count: queue }, theme, hide, menu, wait, update, twoStep, measures, details] = await Promise.all([
+  const [{ email }, { data: s }, igResult, { count: queue }, theme, hide, menu, wait, update, twoStep, measures, details, emailReady, list, current, more] = await Promise.all([
     requireOwner(),
     db().from("settings").select("*").eq("id", 1).single(),
     getMe().then(
@@ -45,9 +50,12 @@ export default async function Settings(props: PageProps<"/settings">) {
     twoStepOn(),
     chosenMeasures(),
     ownerDetails(db()),
+    senderReady(),
+    accounts(),
+    currentAccount(),
+    canHaveMore(),
   ]);
   const { me, error: igError } = igResult;
-  const emailReady = emailEnabled() && !!(s?.email_from || process.env.EMAIL_FROM);
   const feedback = `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent(`Feedback on ${APP}`)}&body=${encodeURIComponent(`What I would like, or what goes wrong:\n\n\n${update ? `\nApp version: ${update.name}` : ""}`)}`;
   const app = (process.env.APP_URL || "https://YOUR-APP.vercel.app").replace(/\/$/, "");
 
@@ -58,6 +66,7 @@ export default async function Settings(props: PageProps<"/settings">) {
       {sp.saved && <div role="status" className="flex items-center gap-2 rounded-2xl bg-green/30 px-4 py-3 text-sm font-medium"><DrawnCheck /> Saved</div>}
       {sp.tested && <div role="status" className="flex items-center gap-2 rounded-2xl bg-green/30 px-4 py-3 text-sm font-medium"><DrawnCheck /> Test email sent to your login address</div>}
       {sp.subscribed && <div className="rounded-2xl bg-green/30 px-4 py-3 text-sm">✓ Your account is subscribed to comments, messages and button taps</div>}
+      {sp.removed && <div role="status" className="flex items-center gap-2 rounded-2xl bg-green/30 px-4 py-3 text-sm font-medium"><DrawnCheck /> {sp.removed === "later" ? "Account removed. Deleting the rest of its data takes a bit longer and goes on by itself" : "Account removed, with all its data"}</div>}
       {sp.error && <div className="rounded-2xl bg-red/10 px-4 py-3 text-sm text-red">{String(sp.error)}</div>}
 
       {update && <UpdateSettings status={update} />}
@@ -65,6 +74,27 @@ export default async function Settings(props: PageProps<"/settings">) {
       <HealthAlert />
       <div id="health" className="scroll-mt-6" />
       <HealthList recheck={sp.saved || sp.subscribed ? String(s?.updated_at) + !!sp.subscribed : undefined} />
+
+      <section id="accounts" className="card scroll-mt-6 space-y-3 p-5">
+        <h2 className="card-title">Instagram accounts</h2>
+        <ul className="space-y-1">
+          {list.map((a) => (
+            <li key={a.id} className="flex min-h-11 items-center gap-3">
+              <Avatar name={a.username || "?"} size={36} />
+              <div className="min-w-0 flex-1 truncate font-medium"><Private>{a.username ? `@${a.username}` : "Not connected yet"}</Private></div>
+              {a.id === current ? (list.length > 1 && <span className="shrink-0 text-[13px] text-muted">You&apos;re here</span>) : (
+                // A plain link: the whole app loads again for the other account.
+                // eslint-disable-next-line @next/next/no-html-link-for-pages
+                <a href={`/api/account?to=${a.id}&next=/settings`} className="btn shrink-0">Switch</a>
+              )}
+              {list.length > 1 && <RemoveAccount id={a.id} name={a.username || `account ${a.id}`} here={a.id === current} />}
+            </li>
+          ))}
+        </ul>
+        <p className="text-[13px] text-muted">Each account has its own automations, inbox, contacts, results and settings. They all keep working, whichever one you look at.</p>
+        {more ? <AddAccount login={canConnect()} added={sp.added && list.length > 1 ? list.find((a) => a.id === current)?.username || "" : null} />
+          : <div className="flex flex-wrap items-center gap-3"><AskClaude todo="database" /><span className="text-[13px] text-muted">Needed once, before you can add another account.</span></div>}
+      </section>
 
       <section className="card p-5"><HideSwitch on={hide} /></section>
 

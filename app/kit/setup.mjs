@@ -419,8 +419,11 @@ const steps = {
     }, "SETUP.md, step M5 (webhook)");
     await test("Instagram connected", async () => {
       const { createClient } = await import("@supabase/supabase-js");
-      const { data, error } = await createClient(e.NEXT_PUBLIC_SUPABASE_URL, e.SUPABASE_SECRET_KEY, { auth: { persistSession: false } }).from("settings").select("access_token, ig_user_id").eq("id", 1).single();
-      if (error || !data) return error?.message || "the database doesn't answer";
+      const db = createClient(e.NEXT_PUBLIC_SUPABASE_URL, e.SUPABASE_SECRET_KEY, { auth: { persistSession: false } });
+      const { data: first, error } = await db.from("settings").select("*").eq("id", 1).single();
+      if (error || !first) return error?.message || "the database doesn't answer";
+      // The first Instagram account was removed from the app: look at the one that is there now.
+      const data = first.removed_at ? (await db.from("account_settings").select("access_token, ig_user_id").is("removed_at", null).order("id").limit(1)).data?.[0] || {} : first;
       if (!data.access_token) return "not yet";
       const perms = (await get("/me/permissions", data.access_token)).data.filter((p) => p.status === "granted").map((p) => p.permission);
       const missing = ["instagram_basic", "instagram_manage_comments", "instagram_manage_messages"].filter((p) => !perms.includes(p));

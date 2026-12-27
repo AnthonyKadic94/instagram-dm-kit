@@ -12,13 +12,13 @@ const REPORT_KEY = "health-report";
 const LATER_KEY = "health-later";
 const LATER_FOR = 24 * 3600_000;
 
-type Ctx = { report: HealthReport | null; checking: boolean; failed: boolean; check: () => Promise<void> };
-const HealthContext = createContext<Ctx>({ report: null, checking: false, failed: false, check: async () => {} });
+type Ctx = { account: number; report: HealthReport | null; checking: boolean; failed: boolean; check: () => Promise<void> };
+const HealthContext = createContext<Ctx>({ report: null, checking: false, failed: false, account: 1, check: async () => {} });
 
 /** The last report of this device, if it is recent and found nothing wrong. After a problem every opening checks again, so a fixed problem disappears. */
-function recent(): HealthReport | null {
+function recent(key: string): HealthReport | null {
   try {
-    const r = JSON.parse(localStorage.getItem(REPORT_KEY) || "null") as HealthReport | null;
+    const r = JSON.parse(localStorage.getItem(key) || "null") as HealthReport | null;
     return r && Date.now() - Date.parse(r.at) < AGAIN_AFTER && !broken(r).length && !warnings(r).length ? r : null;
   } catch {
     return null;
@@ -26,7 +26,8 @@ function recent(): HealthReport | null {
 }
 
 /** Checks in the background when the app opens (pages don't wait for it), at most once a day while all is well. */
-export function HealthProvider({ children, url = "/api/health" }: { children: React.ReactNode; url?: string }) {
+export function HealthProvider({ children, account = 1, url = "/api/health" }: { children: React.ReactNode; account?: number; url?: string }) {
+  const key = account === 1 ? REPORT_KEY : `${REPORT_KEY}-${account}`; // every Instagram account has its own report
   const [state, setState] = useState<{ report: HealthReport | null; checking: boolean; failed: boolean }>({ report: null, checking: true, failed: false });
 
   const load = useCallback(async () => {
@@ -35,11 +36,11 @@ export function HealthProvider({ children, url = "/api/health" }: { children: Re
       if (!res.ok) throw new Error(String(res.status));
       const report = (await res.json()) as HealthReport;
       setState({ report, checking: false, failed: false });
-      try { localStorage.setItem(REPORT_KEY, JSON.stringify(report)); } catch {}
+      try { localStorage.setItem(key, JSON.stringify(report)); } catch {}
     } catch {
       setState((s) => ({ ...s, checking: false, failed: true }));
     }
-  }, [url]);
+  }, [url, key]);
   const check = useCallback(() => {
     setState((s) => ({ ...s, checking: true }));
     return load();
@@ -48,7 +49,7 @@ export function HealthProvider({ children, url = "/api/health" }: { children: Re
   useEffect(() => {
     let last = Date.now();
     const first = setTimeout(() => {
-      const report = recent();
+      const report = recent(key);
       if (!report) return void load();
       last = Date.parse(report.at);
       setState({ report, checking: false, failed: false });
@@ -63,9 +64,9 @@ export function HealthProvider({ children, url = "/api/health" }: { children: Re
       clearTimeout(first);
       document.removeEventListener("visibilitychange", back);
     };
-  }, [load, check]);
+  }, [load, check, key]);
 
-  return <HealthContext value={{ ...state, check }}>{children}</HealthContext>;
+  return <HealthContext value={{ ...state, account, check }}>{children}</HealthContext>;
 }
 
 const useHealth = () => useContext(HealthContext);
@@ -127,7 +128,7 @@ export function HealthSummary() {
 
 /** Red card that stays until everything is fixed, plus a pop-up when something is newly broken. */
 export function HealthAlert() {
-  const { report } = useHealth();
+  const { report, account } = useHealth();
   const [closed, setClosed] = useState<string | null>(null);
   const bad = broken(report);
   const warn = warnings(report);
@@ -135,7 +136,7 @@ export function HealthAlert() {
 
   const key = bad.map((c) => c.id).sort().join(",");
   const later = () => {
-    snooze(key);
+    snooze(key, account);
     setClosed(key);
   };
   const title = `Action needed: ${things(bad.length)} fixing`;
@@ -153,23 +154,25 @@ export function HealthAlert() {
           <Problems checks={warn} />
         </Fold>
       )}
-      <Popup open={!!bad.length && closed !== key && !snoozed(key)} onCancel={later} title={title} text="Your automations may not reply to people until this is done." body={<Problems checks={bad} onLeave={() => setClosed(key)} />}>
+      <Popup open={!!bad.length && closed !== key && !snoozed(key, account)} onCancel={later} title={title} text="Your automations may not reply to people until this is done." body={<Problems checks={bad} onLeave={() => setClosed(key)} />}>
         <button type="button" className="btn" onClick={later}>Remind me tomorrow</button>
       </Popup>
     </>
   );
 }
 
-function snooze(key: string) {
+const laterKey = (account: number) => (account === 1 ? LATER_KEY : `${LATER_KEY}-${account}`);
+
+function snooze(key: string, account: number) {
   try {
-    localStorage.setItem(LATER_KEY, JSON.stringify({ key, until: Date.now() + LATER_FOR }));
+    localStorage.setItem(laterKey(account), JSON.stringify({ key, until: Date.now() + LATER_FOR }));
   } catch {} // private browsing: the pop-up then simply returns on the next visit
 }
 
 /** "Remind me tomorrow" counts for exactly these problems; a new problem shows the pop-up again. */
-function snoozed(key: string) {
+function snoozed(key: string, account: number) {
   try {
-    const v = JSON.parse(localStorage.getItem(LATER_KEY) || "null") as { key: string; until: number } | null;
+    const v = JSON.parse(localStorage.getItem(laterKey(account)) || "null") as { key: string; until: number } | null;
     return !!v && v.until > new Date().getTime() && key.split(",").every((k) => v.key.split(",").includes(k));
   } catch {
     return false;
