@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useAllWell } from "./health";
 
 /** How to get to a page: the links that are tapped one after the other. `target` is what stays lit there (the first match). `press` is a button or switch in it that the tour really presses. */
-type Step = { go: string[]; target: string; title: string; text: string; press?: string };
+type Step = { go: string[]; target: string; title: string; text: string; press?: string; /** Has to be opened first, otherwise the target can't be seen. */ open?: string };
 
 const STEPS: Step[] = [
   { go: ["/"], target: '[data-tour="activity"]', title: "Your numbers", text: "See how many people commented, how many used your keywords and how many left their email." },
@@ -16,8 +16,8 @@ const STEPS: Step[] = [
   { go: ["/posts"], target: "main .card", title: "Your posts and reels", text: "A green ring means an automation is on." },
   { go: ["/inbox"], target: "main .card", title: "Your inbox", text: "Read every chat and answer yourself. You can write until 24 hours after someone's last message." },
   { go: ["/contacts"], target: 'main nav[aria-label="Show"]', title: "Your contacts", text: "Everyone who wrote to you, in one list. Show only people who left their email, and download the list for your newsletter." },
-  { go: ["/settings"], target: '[data-tour="updates"]', press: '[data-tour="updates"] [aria-expanded="false"]', title: "New versions", text: "You see here when there is an update. Copy the text you get here and give it to Claude. Claude then updates your app." },
-  { go: ["/settings"], target: '[data-tour="appearance"]', press: '[data-tour="appearance"] .switch', title: "Make it yours", text: "Choose light or dark. Then go through the other settings and set the app up the way you like. Press the logo to see this tour again." },
+  { go: ["/settings"], target: '[data-topic="app"]', press: '[data-topic="app"] > button[aria-expanded="false"]', title: "New versions", text: "You see here when there is an update. Copy the text you get here and give it to Claude. Claude then updates your app." },
+  { go: ["/settings"], open: '[data-topic="look"] > button[aria-expanded="false"]', target: '[data-tour="appearance"]', press: '[data-tour="appearance"] .switch', title: "Make it yours", text: "Choose light or dark. Then go through the other settings and set the app up the way you like. Press the logo to see this tour again." },
 ];
 
 type Box = { x: number; y: number; w: number; h: number; r: number };
@@ -174,7 +174,7 @@ function Guide({ onDone }: { /** `stay`: they saw all of it and now look around 
     await wait(260);
     if (stop()) return;
     setIndex(i);
-    const { go: way, target, press: turn } = STEPS[i];
+    const { go: way, target, press: turn, open } = STEPS[i];
     if (location.pathname !== way.at(-1)) {
       for (const href of way) {
         if (location.pathname === href) continue;
@@ -194,6 +194,9 @@ function Guide({ onDone }: { /** `stay`: they saw all of it and now look around 
         await wait(480); // the page slides in
       }
     }
+    await until(() => first(open ?? target) || first(target), open ? 3000 : undefined);
+    const shut = open && first(open);
+    if (shut && !stop()) { await press(shut); await wait(360); }
     await until(() => first(target));
     if (stop()) return;
     // Scroll it to where it fits together with the card.

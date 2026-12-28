@@ -39,7 +39,9 @@ export function openManifest(m) {
 }
 
 /** What is new for someone who has this version: also what came in the versions they skipped. @param {Manifest} manifest @param {string} [mine] */
-export const newsSince = (manifest, mine) => manifest.news.filter((n) => Number(n.name) > Number(mine || 0)).flatMap((n) => n.items);
+export const newsSince = (manifest, mine) => versionsSince(manifest, mine).flatMap((n) => n.items);
+/** The same, per version. @param {Manifest} manifest @param {string} [mine] */
+export const versionsSince = (manifest, mine) => manifest.news.filter((n) => Number(n.name) > Number(mine || 0));
 
 /** The files of a version: path -> contents. @param {Buffer} data @param {Manifest} manifest @returns {Map<string, Buffer>} */
 export function openBundle(data, manifest) {

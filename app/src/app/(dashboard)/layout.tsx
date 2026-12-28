@@ -34,7 +34,7 @@ export default async function DashboardLayout({ children }: LayoutProps<"/">) {
 
       <main className="mx-auto max-w-[1600px] px-5 pb-36 pt-6 side:pb-28 md:px-8 md:pt-8 lg:px-12">
         {s?.global_pause && (
-          <div className="mb-4 rounded-2xl bg-orange/20 px-4 py-3 text-sm text-ink">⏸ All automations are paused. Turn it back on in Settings → Global pause.</div>
+          <div className="mb-4 rounded-2xl bg-orange/20 px-4 py-3 text-sm text-ink">⏸ All automations are paused. Turn it back on in Settings → Automations.</div>
         )}
         {children}
       </main>

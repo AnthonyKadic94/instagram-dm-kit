@@ -61,13 +61,16 @@ globalThis.fetch = (async (u: string) => { asked.push(String(u)); return github 
 assert.equal(await updateStatus(), null, "the maker's own copy has no version, so no updates");
 process.env.APP_VERSION = release.version;
 let s = (await updateStatus())!;
-assert.deepEqual([s.available, s.later, s.important, s.databaseBehind, s.latestName, s.news.length], [true, false, false, false, "1.4", 3]);
-process.env.APP_VERSION_NAME = "1.3"; assert.equal((await updateStatus())!.news.length, 2); process.env.APP_VERSION_NAME = "1.4"; assert.equal((await updateStatus())!.available, false, "the same number is the same version"); process.env.APP_VERSION_NAME = "";
+assert.deepEqual([s.available, s.later, s.important, s.databaseBehind, s.latestName, s.news.map((v) => v.name).join()], [true, false, false, false, "1.4", "1.4,1.35,1.3"]);
+process.env.APP_VERSION_NAME = "1.3"; assert.deepEqual((await updateStatus())!.news.map((v) => v.name), ["1.4", "1.35"], "also the version they skipped"); process.env.APP_VERSION_NAME = "1.4"; assert.equal((await updateStatus())!.available, false, "the same number is the same version"); process.env.APP_VERSION_NAME = "";
 await saveLater(manifest.version); assert.equal((await updateStatus())!.later, true);
 current = { ...manifest, version: "2027.01.03-0900", important: true }; s = (await updateStatus())!;
 assert.deepEqual([s.later, s.important], [false, true], "“Not now” only counts for that version");
 process.env.APP_MIGRATIONS = "001_init.sql,002_more.sql"; tables.app_migrations = [{ name: "001_init.sql" }];
 assert.equal((await updateStatus())!.databaseBehind, true); tables.app_migrations.push({ name: "002_more.sql" }); assert.equal((await updateStatus())!.databaseBehind, false);
+// The accounts step was pasted in Supabase by hand: nothing is written down, but the app sees that it is there.
+process.env.APP_MIGRATIONS = "001_init.sql,002_accounts.sql"; tables.account_settings ??= []; assert.equal((await updateStatus())!.databaseBehind, false);
+process.env.APP_MIGRATIONS = "001_init.sql,002_accounts.sql,003_unknown.sql"; assert.equal((await updateStatus())!.databaseBehind, true, "what it can't see still has to be written down");
 process.env.APP_VERSION = "2027.01.03-0900"; assert.equal((await updateStatus())!.available, false);
 github = false; assert.deepEqual([(await updateStatus())!.available, (await updateStatus())!.latest], [false, ""]);
 assert.ok(asked.every((u) => u.startsWith("https://github.com/")), "nothing goes to Vercel any more");

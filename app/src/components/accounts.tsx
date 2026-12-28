@@ -3,6 +3,7 @@
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { accountPicture } from "@/lib/account-picture";
 import { Avatar } from "./avatar";
 import { Popup } from "./popup";
 
@@ -42,7 +43,7 @@ export function AccountMenu({ list, current, place }: { list: AccountName[]; cur
       <button ref={button} type="button" onClick={show} aria-expanded={!!at} aria-label={`Instagram account @${now.name}. Switch account`} title={`@${now.name}`}
         className={side ? "flex h-11 w-full items-center gap-2.5 rounded-full bg-dock-ink/10 px-2.5 text-dock-ink transition active:scale-[0.98] narrow:justify-center narrow:px-0"
           : "card flex h-10 shrink-0 items-center gap-1.5 !rounded-full pl-1.5 pr-2.5 text-ink transition active:scale-95"}>
-        <Avatar name={now.name} size={28} />
+        <Avatar name={now.name} src={accountPicture(now.id)} size={28} />
         <span className={`private min-w-0 truncate text-[14px] font-medium ${side ? "flex-1 text-left narrow:hidden" : "hidden max-w-40 sm:block"}`}>@{now.name}</span>
         <svg viewBox="0 0 24 24" className={`h-4 w-4 shrink-0 transition-transform ${at ? "rotate-180" : ""} ${side ? "narrow:hidden" : ""}`} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
       </button>
@@ -53,7 +54,7 @@ export function AccountMenu({ list, current, place }: { list: AccountName[]; cur
             const on = a.id === current;
             const inner = (
               <>
-                <Avatar name={a.name} size={32} />
+                <Avatar name={a.name} src={accountPicture(a.id)} size={32} />
                 <span className="private min-w-0 flex-1 truncate">@{a.name}</span>
                 {on && <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>}
               </>

@@ -2,7 +2,8 @@ import "server-only";
 import { withAccount } from "./account-scope";
 import { newestRow, storeRow } from "./stored";
 import { db } from "./supabase/admin";
-import { LATEST, newsSince, openManifest, type NewsItem } from "./release.mjs";
+import { canHaveMore } from "./accounts";
+import { LATEST, openManifest, versionsSince, type NewsItem } from "./release.mjs";
 
 /**
  * Updates. The app only looks whether there is a newer version on GitHub and says so. It can't install anything: that would let
@@ -20,8 +21,8 @@ export type UpdateStatus = {
   /** What people see: "1.1". */
   name: string;
   latestName: string;
-  /** What is new since the version you have. */
-  news: NewsItem[];
+  /** What is new since the version you have, also in the versions you skipped. Newest first. */
+  news: { name: string; items: NewsItem[] }[];
   available: boolean;
   /** The maker marked this version as an important security fix. */
   important: boolean;
@@ -44,14 +45,17 @@ async function latest() {
   return openManifest(await r.json());
 }
 
+/** Changes the app can see for itself. Somebody who pasted the file in Supabase has them too, without a note in app_migrations. */
+const VISIBLE: Record<string, () => Promise<boolean>> = { "002_accounts.sql": canHaveMore };
 /** Are there database changes this version needs, but that were never made? (kit/setup.mjs migrate writes them down.) */
 async function databaseBehind(): Promise<boolean> {
   const { migrations } = here();
   if (!migrations.length) return false;
   const { data, error } = await db().from("app_migrations").select("name");
-  if (error) return ["42P01", "PGRST205"].includes(error.code); // no such table = never made; anything else says nothing
+  if (error && !["42P01", "PGRST205"].includes(error.code)) return false; // no such table = nothing written down; anything else says nothing
   const done = new Set((data || []).map((r) => r.name as string));
-  return migrations.some((m) => !done.has(m));
+  const there = await Promise.all(migrations.map((m) => done.has(m) || (VISIBLE[m]?.() ?? false)));
+  return there.includes(false);
 }
 
 /** Null in the folder where the maker works. An unreachable GitHub just means: nothing new. */
@@ -66,7 +70,7 @@ export async function updateStatus(): Promise<UpdateStatus | null> {
     latest: m?.version || "",
     name: name || version,
     latestName: m?.name || m?.version || "",
-    news: m ? newsSince(m, name) : [],
+    news: m ? versionsSince(m, name) : [],
     available,
     important: available && m.important,
     changed,

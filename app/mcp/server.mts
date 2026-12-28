@@ -59,7 +59,7 @@ const fail = (msg: string) => ({ content: [{ type: "text" as const, text: `Error
 
 // If email sending is set up is only known at Vercel, so here only the owner's details are checked.
 const noDetails = async (steps: Automation["steps"]) => missingSetup(steps, { details: complete(await ownerDetails(db)), sender: true }) === "details";
-const DETAILS = `${MISSING.details.why} The owner fills in their name and contact email in the app, under Settings → Your details.`;
+const DETAILS = `${MISSING.details.why} The owner fills in their name and contact email in the app, under Settings → Emails and your details.`;
 
 server.registerTool(
   "list_automations",

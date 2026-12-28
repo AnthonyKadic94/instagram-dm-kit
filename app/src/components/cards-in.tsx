@@ -48,7 +48,7 @@ export function CardsIn({ children }: { children: React.ReactNode }) {
     const look = (skip = false) => {
       const now: Element[] = [];
       for (const c of root.querySelectorAll(".card:not(a)")) {
-        if (done.has(c) || c.parentElement?.closest(".card")) continue;
+        if (done.has(c) || c.parentElement?.closest(".card, [data-in-topic]")) continue; // a topic in Settings already slides open
         const r = c.getBoundingClientRect();
         if (r.height && r.top < innerHeight && r.bottom > 0) now.push(c);
         else io.observe(c);

@@ -356,6 +356,7 @@ export async function removeInstagramAccount(id: number): Promise<{ error: strin
   }
 }
 
+/** Every topic in Settings has its own form: only what is in that form is saved, the rest stays as it was. */
 export async function saveSettings(formData: FormData) {
   await requireOwner();
   const get = (k: string) => {
@@ -365,13 +366,13 @@ export async function saveSettings(formData: FormData) {
   const patch: Record<string, unknown> = {
     email_from: get("email_from"),
     email_reply_to: get("email_reply_to"),
-    retention_days: Number(get("retention_days") || 730),
-    global_pause: formData.get("global_pause") === "on",
+    retention_days: formData.has("retention_days") ? Number(get("retention_days") || 730) : undefined,
+    global_pause: formData.has("wait_hours") ? formData.get("global_pause") === "on" : undefined, // a switch that is off isn't sent, so look at what stands next to it
     updated_at: new Date().toISOString(),
   };
   const { error } = await db().from("settings").update(patch).eq("id", 1);
   if (error) redirect(`/settings?error=${encodeURIComponent(`Not saved: ${error.message}`)}`);
-  const detailsError = await saveDetails(db(), { name: get("details_name"), email: get("details_email"), address: get("details_address") });
+  const detailsError = formData.has("details_name") && await saveDetails(db(), { name: get("details_name"), email: get("details_email"), address: get("details_address") });
   if (detailsError) redirect(`/settings?error=${encodeURIComponent(`Your details are not saved: ${detailsError}`)}`);
   const wait = cleanWait(get("wait_hours"));
   const waitError = wait === null ? null : await saveWait(db(), wait);

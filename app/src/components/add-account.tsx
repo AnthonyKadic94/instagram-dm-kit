@@ -15,7 +15,7 @@ const CHECK: Step = {
     <>It has to be a business or creator account: <Tap>☰</Tap> → <Tap>Account type and tools</Tap> → <Tap>Switch to professional account</Tap></>,
     <>It has to be public: <Tap>☰</Tap> → <Tap>Account privacy</Tap> → <Tap>Private account</Tap> off.</>,
   ],
-  note: "Whoever can log in to this app can then use both accounts. Turn on two-step login, further down in Settings.",
+  note: "Whoever can log in to this app can then use both accounts. Turn on two-step login, in Settings under Login.",
 };
 const LOGIN: Step = {
   title: "Log in with that account",
@@ -105,7 +105,7 @@ export function AddAccount({ login, added }: { login: boolean; /** Just back fro
                 <>Tap <Tap>☰</Tap> → <Tap>Messages and story replies</Tap> → <Tap>Message controls</Tap></>,
                 <>Under “Connected tools”, turn on <Tap>Allow access to messages</Tap></>,
               ])}
-              {done.problem && <p role="alert" className="mt-4 rounded-2xl bg-orange/15 px-4 py-3 text-sm">Instagram doesn&apos;t send its comments to this app yet. Open the account, and click “Subscribe account to webhooks” in Settings. ({done.problem})</p>}
+              {done.problem && <p role="alert" className="mt-4 rounded-2xl bg-orange/15 px-4 py-3 text-sm">Instagram doesn&apos;t send its comments to this app yet. Open the account, and click “Subscribe account to webhooks” in Settings → Instagram. ({done.problem})</p>}
             </>
           }>
           {/* From the login window you are in the new account already. */}

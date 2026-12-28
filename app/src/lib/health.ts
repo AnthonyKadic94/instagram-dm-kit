@@ -29,8 +29,8 @@ function newTokenSteps(username: string) {
     ...META,
     `Under “2. Generate access tokens”, click “Generate token” in the row ${username}. Choose your business portfolio, tick only ${username}, and keep all permissions switched on.`,
     "Copy the long code that starts with EAA. It is shown only once.",
-    "In this app, open Settings, paste the code under “Access token” and click “Save settings”.",
-    "In Settings, click “Subscribe account to webhooks”.",
+    "In this app, open Settings → Instagram, paste the code under “Access token” and click “Save token”.",
+    "In Settings → Instagram, click “Subscribe account to webhooks”.",
   ];
 }
 
@@ -66,7 +66,7 @@ export async function runHealth(): Promise<HealthReport> {
   const username = s?.ig_username || "your account";
   const groups = await Promise.all([instagram(live, username), webhookAddress(), queue(), failedRuns(), automations(live)]);
   const checks: Check[] = [{ id: "database", name: "Database", status: "ok" }, ...groups.flat()];
-  if (s?.global_pause) checks.push({ id: "pause", name: "Global pause", status: "warn", problem: "Global pause is on, so nobody gets a reply.", steps: ["Open Settings, turn off “Global pause” and click “Save settings”."], fix: { label: "Open Settings", href: "/settings" } });
+  if (s?.global_pause) checks.push({ id: "pause", name: "Global pause", status: "warn", problem: "Global pause is on, so nobody gets a reply.", steps: ["Open Settings → Automations, turn off “Global pause” and click “Save”."], fix: { label: "Open Settings", href: "/settings#pause" } });
   return { at, checks };
 }
 

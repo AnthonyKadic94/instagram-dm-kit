@@ -34,7 +34,7 @@ class Q {
   constructor(public t: string, public split = true) { tables[t] ||= []; tables.account_settings ||= []; }
   select(_c?: string, o?: { count?: string; head?: boolean }) { if (this.op !== "select") this.returning = true; if (o?.head) this.head = true; if (o?.count) this.count = true; return this; }
   insert(p: any) { this.op = "insert"; this.payload = p; return this; }
-  update(p: any) { this.op = "update"; this.payload = p; return this; }
+  update(p: any) { this.op = "update"; this.payload = JSON.parse(JSON.stringify(p)); /* like the real client: what is undefined is not sent */ return this; }
   delete(o?: any) { this.op = "delete"; if (o?.count) this.count = true; return this; }
   eq(k: string, v: any) { this.filters.push((r) => r[k] === v); return this; }
   neq(k: string, v: any) { this.filters.push((r) => r[k] !== v); return this; }

@@ -233,12 +233,12 @@ button { cursor: pointer; }
 .dock-fade > b { background: var(--page) bottom / 100% 100vh no-repeat; -webkit-mask: linear-gradient(to top, #000 44%, rgb(0 0 0 / 0.85) 57%, rgb(0 0 0 / 0.42) 72%, rgb(0 0 0 / 0.12) 86%, transparent); mask: linear-gradient(to top, #000 44%, rgb(0 0 0 / 0.85) 57%, rgb(0 0 0 / 0.42) 72%, rgb(0 0 0 / 0.12) 86%, transparent); }
 [data-menu="side"] .dock-fade { display: none; }
 /* The menu of a phone that comes in from the right (MenuButton in components/nav.tsx) */
-.drawer { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; background: transparent; overflow: hidden; }
+.drawer { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; background: transparent; overflow: clip; } /* clip, not hidden: Safari scrolled this sideways to the button that has the focus, while the menu was still outside the screen */
 .drawer::backdrop { background: transparent; }
-.drawer-scrim { position: absolute; inset: 0; background: var(--scrim); opacity: 0; transition: opacity 0.24s ease; }
-.drawer-panel { position: absolute; inset: 0 0 0 auto; width: min(280px, 82vw); translate: 100% 0; transition: translate 0.24s cubic-bezier(0.4, 0, 1, 1); }
+.drawer-scrim { position: absolute; inset: 0; background: var(--scrim); opacity: 0; transition: opacity 0.3s ease; }
+.drawer-panel { position: absolute; inset: 0 0 0 auto; width: min(280px, 82vw); translate: 100% 0; will-change: translate; outline: none; transition: translate 0.3s cubic-bezier(0.5, 0, 0.75, 0.6); }
 .drawer[data-shown] .drawer-scrim { opacity: 1; }
-.drawer[data-shown] .drawer-panel { translate: 0 0; transition: translate 0.36s var(--ease); }
+.drawer[data-shown] .drawer-panel { translate: 0 0; transition: translate 0.42s cubic-bezier(0.22, 0.8, 0.3, 1); }
 html:has(.drawer[open]) { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .drawer-scrim, .drawer-panel { transition: none !important; } }
 /* The tour (components/tour.tsx). It has its own name in page changes, so the hand or cursor stays on top while a page slides in. */
@@ -272,6 +272,7 @@ html:has(.drawer[open]) { overflow: hidden; }
 .private-eye, html:not([data-hide]) .private-all { display: none; }
 [data-hide] .private-eye { display: inline-grid; place-items: center; width: 28px; height: 28px; margin-block: -6px; flex-shrink: 0; vertical-align: middle; border-radius: 999px; background: var(--fill); color: var(--muted); cursor: pointer; }
 [data-hide] .private:not([data-shown] .private) { color: transparent !important; -webkit-text-fill-color: transparent !important; background: var(--off) !important; box-shadow: none !important; border-radius: 8px; box-decoration-break: clone; -webkit-box-decoration-break: clone; user-select: none; -webkit-user-select: none; }
+[data-hide] .truncate:has(.private-eye) { padding-block: 7px; margin-block: -7px; } /* a line that cuts off long text would cut off the eye too */
 [data-hide] .private:not([data-shown] .private) * { visibility: hidden !important; }
 /* A link box keeps its look: stars show that something is filled in, always the same number. */
 [data-hide] .private-link { padding-right: 2.75rem; }

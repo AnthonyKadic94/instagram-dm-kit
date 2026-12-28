@@ -261,7 +261,7 @@ function FoldMenu() {
 }
 
 const SETTINGS = "M4 7h9M17 7h3M4 17h3M11 17h9M15 9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M9 19.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5";
-const DRAWER_OUT = 240; // same as .drawer-panel in globals.css
+const DRAWER_OUT = 300; // same as .drawer-panel in globals.css
 
 /**
  * Phones, with Settings > Appearance > Menu on "side": a button that stays at the top right. The menu comes in from the
@@ -279,6 +279,7 @@ export function MenuButton() {
     if (!d) return;
     clearTimeout(wait.current);
     if (!d.open) d.showModal();
+    d.querySelector<HTMLElement>("nav")?.focus({ preventScroll: true }); // the menu itself, so no button looks chosen
     void d.offsetWidth; // starts outside the screen, so it can slide in
     d.toggleAttribute("data-shown", true);
     setOpen(true);
@@ -326,7 +327,7 @@ export function MenuButton() {
       </button>
       <dialog ref={box} aria-label="Menu" className="drawer" onCancel={(e) => { e.preventDefault(); hide(); }}>
         <div className="drawer-scrim" onClick={() => hide()} />
-        <nav className="drawer-panel flex flex-col gap-1 overflow-y-auto overscroll-contain rounded-l-[28px] bg-dock px-3 pb-[calc(env(safe-area-inset-bottom)+16px)] pt-[calc(env(safe-area-inset-top)+20px)] text-dock-ink">
+        <nav tabIndex={-1} className="drawer-panel flex flex-col gap-1 overflow-y-auto overscroll-contain rounded-l-[28px] bg-dock px-3 pb-[calc(env(safe-area-inset-bottom)+16px)] pt-[calc(env(safe-area-inset-top)+20px)] text-dock-ink">
           <button type="button" aria-label="Close menu" onClick={() => hide()} className="mb-3 mr-2 grid h-10 w-10 shrink-0 place-items-center self-end rounded-full bg-dock-ink/10 active:scale-90">
             {icon("M6 6l12 12M18 6L6 18", 20)}
           </button>
