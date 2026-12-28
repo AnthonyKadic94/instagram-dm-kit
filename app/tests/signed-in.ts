@@ -6,3 +6,5 @@ export const authClient = async () => login;
 export const revalidatePath = () => {};
 export const revalidateTag = () => {};
 export const unstable_cache = <T>(f: T) => f;
+export const headers = async () => new Headers({ "x-forwarded-for": "192.0.2.1" });
+export const cookies = async () => { throw new Error("no visit"); };

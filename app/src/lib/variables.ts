@@ -13,6 +13,12 @@ export function personVars(who: Person): Record<string, string> {
   };
 }
 
+/**
+ * For emails: a name anybody chose for themselves can't become a link. Without this, a stranger could call themselves
+ * "[Log in](https://…)", fill in somebody else's address, and have that link sent in the owner's name.
+ */
+export const plainName = (name?: string | null) => (name || "").replace(/[[\](){}<>*_`\\/:@\p{C}]/gu, " ").replace(/\.(?=\S)/g, ". ").replace(/\s+/g, " ").trim().slice(0, 60);
+
 /** Fills in the variables. Capitals don't matter, so {First_name} works too. An unknown one becomes empty. */
 export function fill(template: string, vars: Record<string, string | null | undefined>) {
   return template.replace(/\{(\w+)\}/g, (_, k: string) => vars[k.toLowerCase()] ?? "");

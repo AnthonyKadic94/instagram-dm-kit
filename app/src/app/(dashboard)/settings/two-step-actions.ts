@@ -25,9 +25,15 @@ export async function startTwoStep(): Promise<{ id: string; qr: string; secret: 
 /** Returns what is wrong, or null when it is on. */
 export async function confirmTwoStep(id: string, code: string): Promise<string | null> {
   await requireOwner();
-  const { error } = await (await authClient()).auth.mfa.challengeAndVerify({ factorId: String(id), code: String(code).replace(/\D/g, "") });
+  const { mfa } = (await authClient()).auth;
+  const { error } = await mfa.challengeAndVerify({ factorId: String(id), code: String(code).replace(/\D/g, "") });
   if (error) return "That code isn't right. Wait for the next one and try again.";
-  await saveTwoStep(true);
+  try {
+    await saveTwoStep(true);
+  } catch {
+    await mfa.unenroll({ factorId: String(id) }); // never half on: linked with the phone, but not asked for
+    return "Two-step login couldn't be turned on. Try again.";
+  }
   changed();
   return null;
 }

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
+import { LOGIN_COOKIE } from "./lib/supabase/login-cookie";
 
 const PUBLIC = ["/login", "/privacy", "/r/", "/f/", "/api/", "/auth/", "/manifest.webmanifest", "/icon", "/apple-icon"];
 
@@ -23,6 +24,7 @@ export async function proxy(request: NextRequest) {
   request.headers.set("Content-Security-Policy", csp); // Next.js reads the number from here and puts it on its own code
   let response = NextResponse.next({ request });
   const supabase = createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, {
+    cookieOptions: LOGIN_COOKIE,
     cookies: {
       getAll: () => request.cookies.getAll(),
       setAll: (list) => {
@@ -46,9 +48,6 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(url);
   }
   response.headers.set("Content-Security-Policy", csp);
-  response.headers.set("X-Content-Type-Options", "nosniff");
-  response.headers.set("X-Frame-Options", "DENY");
-  response.headers.set("Referrer-Policy", "same-origin");
   return response;
 }
 

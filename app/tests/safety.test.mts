@@ -104,4 +104,61 @@ await out(link()); assert.equal(status(), "unsubscribed");
 for (const f of [askIn, into, askOut, out]) assert.equal((await f(link("<b>"))).status, 400);
 assert.equal((await out(link(t.replace(/1/g, "9")))).status, 400);
 
+// guessing the login: ten tries per connection, also all at once, and nobody else is locked out by it
+const { loginTry, whoIs } = await import("../src/lib/login-tries");
+tables.events = [];
+const all = await Promise.all(Array.from({ length: 50 }, () => loginTry("password", "203.0.113.9")));
+assert.ok(all.filter(Boolean).length <= 10, "many at the same moment");
+assert.equal(await loginTry("password", "203.0.113.9"), null);
+const kept = tables.events.length;
+await loginTry("password", "203.0.113.9"); assert.equal(tables.events.length, kept, "a blocked try saves nothing");
+assert.ok(await loginTry("password", "198.51.100.7"), "the owner, from somewhere else");
+assert.ok(!JSON.stringify(tables.events).includes("203.0.113"), "no internet addresses are kept");
+for (const e of tables.events) e.created_at = hours(0.3);
+const right = await loginTry("password", "203.0.113.9"); assert.ok(right, "after a quarter of an hour it works again");
+tables.events = [];
+for (let i = 0; i < 9; i++) await loginTry("code", "203.0.113.9");
+await (await loginTry("password", "203.0.113.9"))!();
+assert.ok(await loginTry("code", "203.0.113.9")); assert.equal(await loginTry("code", "203.0.113.9"), null, "the right password doesn't give new tries for the code");
+assert.equal(whoIs("2001:db8:1:2::1", "code"), whoIs("2001:0db8:1:2:ffff::9", "code")); assert.notEqual(whoIs("2001:db8:1:3::1", "code"), whoIs("2001:db8:1:2::1", "code"));
+assert.equal(whoIs("2001:db8::1", "code"), whoIs("2001:db8:0:0:5::", "code"));
+
+// removing the app: a stranger who does that for themselves can't switch off the owner's
+const { POST: removed } = await import("../src/app/api/meta/deauthorize/route");
+const says = (id: string) => { const p = b64(JSON.stringify({ user_id: id })), f = new FormData(); f.set("signed_request", `${b64(crypto.createHmac("sha256", "shh").update(p).digest())}.${p}`); return new Request("https://app.test/x", { method: "POST", body: f }); };
+start(); await removed(says("STRANGER")); assert.deepEqual([tables.settings[0].access_token, tables.settings[0].global_pause], ["tok", false]);
+await removed(says("BIZ")); assert.deepEqual([tables.settings[0].access_token, tables.settings[0].global_pause], [null, true]);
+start(); { const before = globalThis.fetch; globalThis.fetch = (async () => Response.json({ error: { message: "gone", code: 190 } }, { status: 400 })) as typeof fetch; await removed(says("OWNER-AS-A-PERSON")); globalThis.fetch = before; }
+assert.equal(tables.settings[0].access_token, null, "really gone: then it stops");
+
+// the name somebody chose for themselves never becomes a link in an email in the owner's name
+const { plainName, personVars } = await import("../src/lib/variables");
+const { textToHtml } = await import("../src/lib/email");
+for (const name of ["[Login](https://evil.example/x)", "https://evil.example", "**evil.example**", "<b>x</b>"]) {
+  const html = textToHtml(`Hey ${personVars({ name: plainName(name), username: "fan" }).first_name}, ${plainName(name)}`).replace(/^<p style="[^"]*">/, "");
+  assert.doesNotMatch(html, /<a |<strong|<b>|https?:|\w\.\w/, name);
+}
+assert.equal(plainName("Zoë O'Neil-Smith Jr."), "Zoë O'Neil-Smith Jr."); assert.equal(plainName("St.John"), "St. John");
+
+// the app can't be used to flood somebody's mailbox: their address is filled in by whoever is chatting
+const { sendResourceEmail } = await import("../src/lib/email");
+process.env.RESEND_API_KEY = "re_test"; process.env.EMAIL_FROM = "Me <me@app.test>";
+start(); tables.email_log = [];
+let mails = 0;
+{ const before = globalThis.fetch; globalThis.fetch = (async (u: unknown) => { if (String(u).includes("api.resend.com")) mails++; return Response.json({ id: "mail" }); }) as typeof fetch;
+  for (let i = 0; i < 6; i++) await sendResourceEmail({ contactId: "kU", to: "victim@x.test", subject: "s", body: "b" });
+  assert.equal(mails, 3); await sendResourceEmail({ contactId: "kV", to: "v@x.test", subject: "s", body: "b" }); assert.equal(mails, 4, "somebody else still gets theirs");
+  globalThis.fetch = before; }
+
+// an update can't bring hidden files, such as other keys or something that runs by itself
+const { openBundle, sha256 } = await import("../src/lib/release.mjs");
+const { gzipSync } = await import("node:zlib");
+const bundle = (path: string) => { const d = gzipSync(JSON.stringify({ [path]: "eA==" })); return openBundle(d, { sha256: sha256(d) } as never); };
+for (const bad of [".env.local", ".git/hooks/pre-commit", ".claude/settings.json", ".npmrc", "src/.x/a.ts", "../a", "/a"]) assert.throws(() => bundle(bad), bad);
+for (const fine of [".env.example", ".gitignore", "src/app/page.tsx"]) assert.equal(bundle(fine).size, 1);
+
+// a secret counts as the same only when it is, and never when there is none
+const { sameSecret } = await import("../src/lib/same-secret");
+assert.deepEqual([sameSecret("a", "a"), sameSecret("a", "b"), sameSecret("", ""), sameSecret("undefined", undefined), sameSecret(null, "a")], [true, false, false, false, false]);
+
 console.log("✅ all safety assertions passed");

@@ -10,6 +10,8 @@ const RELEASES = "https://github.com/AnthonyKadic94/instagram-dm-kit/releases";
 export const ICONS = ["src/app/icon.png", "src/app/apple-icon.png"];
 const LOOSE = new Set(["package-lock.json", "tsconfig.json", "AGENTS.md", "release.json", ...ICONS]); // an own app icon stays, see ownIcons
 
+const HIDDEN = new Set([".env.example", ".gitignore", ".vercelignore"]);
+
 export const LATEST = `${RELEASES}/latest/download/version.json`;
 /** @param {string} version */
 export const bundleUrl = (version) => `${RELEASES}/download/v${version}/update-files.json.gz`;
@@ -48,6 +50,8 @@ export function openBundle(data, manifest) {
   if (sha256(data) !== manifest.sha256) throw new Error("The download was damaged. Try again.");
   const files = new Map(Object.entries(JSON.parse(gunzipSync(data).toString("utf8"))).map(([p, b]) => [p, Buffer.from(String(b), "base64")]));
   for (const p of files.keys()) if (p.startsWith("/") || p.includes("\\") || p.split("/").some((x) => x === ".." || x === "")) throw new Error("The update isn't readable.");
+  // Hidden files can make a computer do things by themselves (.git, .claude, .npmrc) or hold the owner's keys (.env.local).
+  for (const p of files.keys()) if (p.split("/").some((x) => x.startsWith(".")) && !HIDDEN.has(p)) throw new Error(`The update has a file that doesn't belong there: ${p}`);
   return files;
 }
 

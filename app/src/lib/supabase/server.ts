@@ -1,6 +1,7 @@
 import "server-only";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { LOGIN_COOKIE } from "./login-cookie";
 
 /** Cookie-based Supabase client, used only for login sessions (auth). */
 export async function authClient() {
@@ -9,6 +10,7 @@ export async function authClient() {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
     {
+      cookieOptions: LOGIN_COOKIE,
       cookies: {
         getAll: () => cookieStore.getAll(),
         setAll: (list) => {

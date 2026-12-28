@@ -356,6 +356,9 @@ export async function removeInstagramAccount(id: number): Promise<{ error: strin
   }
 }
 
+/** After how many days old contacts are deleted. Never fewer than 30, also when something odd is sent: 0 would delete everybody. */
+const cleanDays = (raw: unknown) => { const n = Math.round(Number(raw || 730)); return Number.isFinite(n) ? Math.min(3650, Math.max(30, n)) : 730; };
+
 /** Every topic in Settings has its own form: only what is in that form is saved, the rest stays as it was. */
 export async function saveSettings(formData: FormData) {
   await requireOwner();
@@ -366,7 +369,7 @@ export async function saveSettings(formData: FormData) {
   const patch: Record<string, unknown> = {
     email_from: get("email_from"),
     email_reply_to: get("email_reply_to"),
-    retention_days: formData.has("retention_days") ? Number(get("retention_days") || 730) : undefined,
+    retention_days: formData.has("retention_days") ? cleanDays(get("retention_days")) : undefined,
     global_pause: formData.has("wait_hours") ? formData.get("global_pause") === "on" : undefined, // a switch that is off isn't sent, so look at what stands next to it
     updated_at: new Date().toISOString(),
   };

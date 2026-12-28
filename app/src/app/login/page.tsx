@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { authClient } from "@/lib/supabase/server";
 import { isOwnerEmail, loginState } from "@/lib/auth";
+import { loginTry } from "@/lib/login-tries";
 import { Logo } from "@/components/logo";
 import { SubmitButton } from "@/components/submit-button";
 import { APP } from "@/lib/name";
@@ -9,10 +10,13 @@ async function login(formData: FormData) {
   "use server";
   const email = String(formData.get("email") || "");
   const password = String(formData.get("password") || "");
+  const right = await loginTry("password");
+  if (!right) redirect("/login?error=wait");
   if (!isOwnerEmail(email)) redirect("/login?error=1");
   const supabase = await authClient();
   const { error } = await supabase.auth.signInWithPassword({ email, password });
-  if (error) redirect("/login?error=1");
+  if (error) redirect(error.status === 429 ? "/login?error=wait" : "/login?error=1");
+  await right();
   redirect("/");
 }
 
@@ -20,11 +24,15 @@ async function checkCode(formData: FormData) {
   "use server";
   const { email } = await loginState();
   if (!email) redirect("/login");
+  const right = await loginTry("code");
+  if (!right) redirect("/login?error=wait");
   const { mfa } = (await authClient()).auth;
   const { data } = await mfa.listFactors();
   const factor = data?.totp[0];
   const { error } = factor ? await mfa.challengeAndVerify({ factorId: factor.id, code: String(formData.get("code") || "").replace(/\D/g, "") }) : { error: true };
-  redirect(error ? "/login?error=code" : "/");
+  if (error) redirect("/login?error=code");
+  await right();
+  redirect("/");
 }
 
 async function startOver() {
@@ -45,7 +53,7 @@ export default async function LoginPage(props: PageProps<"/login">) {
             <p className="text-[13px] text-muted">Owner login</p>
           </div>
         </div>
-        {sp.error && <p className="rounded-2xl bg-red/10 px-4 py-3 text-sm text-red">{needsCode ? "That code isn't right. Wait for the next one and try again." : "Wrong email or password."}</p>}
+        {sp.error && <p className="rounded-2xl bg-red/10 px-4 py-3 text-sm text-red">{sp.error === "wait" ? "Too many tries. Wait 15 minutes and try again." : needsCode ? "That code isn't right. Wait for the next one and try again." : "Wrong email or password."}</p>}
         {needsCode ? (
           <>
             <div>

@@ -4,11 +4,11 @@ import { accounts, forgetAccounts, removedAccounts } from "./accounts";
 import { clearCredsCache, unsubscribeApp } from "./instagram";
 import { emptyLibrary } from "./library";
 import { db } from "./supabase/admin";
-import { TYPE as TWO_STEP } from "./two-step";
+import { SINCE, TYPE as TWO_STEP } from "./two-step";
 import { SETTINGS as UPDATE } from "./update";
 
 /** Kept with the first account, but they belong to the whole app: they stay when that account goes. */
-const OF_THE_APP = [TWO_STEP, UPDATE];
+const OF_THE_APP = [TWO_STEP, SINCE, UPDATE];
 // Events and messages first: deleting a person then has little left to take along.
 const TABLES = ["events", "messages", "email_log", "runs", "contacts", "automations", "newsletters"];
 const PART = 5000; // rows per request, so a big table doesn't take too long for the database

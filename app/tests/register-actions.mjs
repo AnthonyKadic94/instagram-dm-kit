@@ -2,5 +2,5 @@
 import { registerHooks } from "node:module";
 const signedIn = new URL("./signed-in.ts", import.meta.url).href;
 registerHooks({
-  resolve: (specifier, context, next) => next(["@/lib/auth", "@/lib/supabase/server", "next/cache"].includes(specifier) ? signedIn : specifier, context),
+  resolve: (specifier, context, next) => next(["@/lib/auth", "@/lib/supabase/server", "next/cache", "next/headers"].includes(specifier) ? signedIn : specifier, context),
 });

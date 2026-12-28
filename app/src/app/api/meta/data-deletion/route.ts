@@ -8,7 +8,7 @@ import { simplePage } from "@/lib/simple-page";
 
 /** Meta "Data Deletion Request URL": deletes everything stored about that Instagram user. */
 export async function POST(req: Request) {
-  const form = await req.formData();
+  const form = await req.formData().catch(() => new FormData());
   const data = parseSignedRequest(String(form.get("signed_request") || ""));
   if (!data?.user_id) return new Response("Invalid signed_request", { status: 400 });
   for (const a of await accounts()) {

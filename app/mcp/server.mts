@@ -219,7 +219,7 @@ server.registerTool(
   async ({ search, filter, limit }) => {
     let q = db.from("contacts").select("id,username,name,email,is_follower,newsletter_status,tags,created_at").order("created_at", { ascending: false }).limit(limit);
     if (search) {
-      const s = search.replace(/[%,()]/g, "");
+      const s = search.replace(/[%,()"\\]/g, "");
       q = q.or(`username.ilike.%${s}%,email.ilike.%${s}%,name.ilike.%${s}%`);
     }
     if (filter === "email") q = q.not("email", "is", null);
@@ -234,7 +234,7 @@ server.registerTool(
   "recent_activity",
   { description: "Latest events (and errors) to debug what the automations did.", inputSchema: { limit: z.number().int().max(200).default(30), errors_only: z.boolean().default(false) } },
   async ({ limit, errors_only }) => {
-    let q = db.from("events").select("type,created_at,automation_id,media_id,meta").not("type", "in", "(example_settings,views_day,wait_hours,owner_details,loose_messages,also_triggers)").order("created_at", { ascending: false }).limit(limit);
+    let q = db.from("events").select("type,created_at,automation_id,media_id,meta").not("type", "in", "(example_settings,views_day,wait_hours,owner_details,loose_messages,also_triggers,login_try,login_since,two_step,update_settings)").order("created_at", { ascending: false }).limit(limit);
     if (errors_only) q = q.eq("type", "error");
     const { data, error } = await q;
     return error ? fail(error.message) : strangers(data);

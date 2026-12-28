@@ -26,7 +26,7 @@ export function ChangePassword({ email }: { email: string }) {
     <div className="flex items-center justify-between gap-4 text-[15px]">
       <span>
         Password
-        <span role="status" className="block text-[13px] text-muted">{done ? "Changed. Your other devices have to log in again, within an hour." : "You need the password you have now to change it."}</span>
+        <span role="status" className="block text-[13px] text-muted">{done ? "Changed. Your other devices have to log in again." : "You need the password you have now to change it."}</span>
       </span>
       <button type="button" onClick={() => { setProblem(""); setDone(false); setOpen(true); }} className="btn shrink-0">Change</button>
       <Popup open={open} title="Change your password" text="Save the new one in your password manager. Your other devices have to log in again." onCancel={close}

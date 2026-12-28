@@ -33,6 +33,8 @@ await withAccount(1, async () => {
   assert.equal(await savedWait(db() as never), 2);
 });
 
+for (const [odd, days] of [["-5", 30], ["0", 30], ["abc", 730], ["99999", 3650]] as const) { await save({ retention_days: odd }); assert.equal(now().retention_days, days, "never a number that deletes everybody"); }
+
 // ---- 2. The password
 process.env.NEXT_PUBLIC_SUPABASE_URL = "https://db.test"; process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "public";
 const RIGHT = "the-old-password", NEXT = "a-new-password";
@@ -49,7 +51,7 @@ globalThis.fetch = (async (u: unknown, i: RequestInit = {}) => {
 }) as typeof fetch;
 const did: unknown[] = [];
 let refuses: object | null = null;
-login.auth = { updateUser: async (x: unknown) => { did.push(x); return { error: refuses }; }, signOut: async (x: unknown) => { did.push(x); return { error: null }; } };
+login.auth = { getClaims: async () => ({ data: { claims: { session_id: "this-device" } } }), updateUser: async (x: unknown) => { did.push(x); return { error: refuses }; }, signOut: async (x: unknown) => { did.push(x); return { error: null }; } };
 
 for (const [a, b, says] of [["", NEXT, /you have now/], [RIGHT, "short", /at least 10/], [RIGHT, "x".repeat(73), /at most 72/], [RIGHT, RIGHT, /the same/]] as const) assert.match((await changePassword(a, b))!, says);
 assert.equal(tries, 0, "nothing is asked for something that can't be right");
@@ -58,6 +60,13 @@ status = 429; assert.match((await changePassword("wrong-password", NEXT))!, /Too
 assert.deepEqual(did, [], "without the right password nothing changes");
 assert.equal(await changePassword(RIGHT, NEXT), null);
 assert.deepEqual(did, [{ password: NEXT, current_password: RIGHT }, { scope: "others" }], "changed, and the other devices are logged out");
+const { loginRules, isEnded } = await import("../src/lib/two-step");
+const rules = await loginRules(), sec = Math.floor(Date.now() / 1000);
+assert.equal(isEnded(rules, { session_id: "stolen", iat: sec - 60 }), true, "a login from before the change ends right away, not after an hour");
+assert.equal(isEnded(rules, { session_id: "stolen" }), true);
+assert.equal(isEnded(rules, { session_id: "this-device", iat: sec - 60 }), false, "the device that changed it stays logged in");
+assert.equal(isEnded(rules, { session_id: "later", iat: sec + 1 }), false, "logging in again works");
+assert.equal(isEnded({ twoStep: false, since: 0, keep: "" }, { session_id: "x", iat: 1 }), false, "never changed: nobody is logged out");
 refuses = { code: "weak_password", message: "x" }; did.length = 0;
 assert.match((await changePassword(RIGHT, NEXT))!, /too easy/);
 assert.equal(did.length, 1, "not changed: nobody is logged out");

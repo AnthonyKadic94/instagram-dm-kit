@@ -53,7 +53,7 @@ export const isUnreachable = (e: unknown) => isTemporary(e) && !(e instanceof Ig
 
 async function call<T = unknown>(path: string, init: { method?: string; body?: unknown; token?: string; query?: Record<string, string> } = {}): Promise<T> {
   const token = init.token ?? (await getCreds()).token;
-  const url = new URL(path.startsWith("http") ? path : `${BASE}${path}`);
+  const url = new URL(`${BASE}${path}`); // only ever Meta: the token goes along
   for (const [k, v] of Object.entries(init.query || {})) url.searchParams.set(k, v);
   const res = await fetch(url, {
     method: init.method || (init.body ? "POST" : "GET"),

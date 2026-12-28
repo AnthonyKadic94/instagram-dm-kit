@@ -8,6 +8,7 @@ import { catchMissedComments } from "@/lib/missed";
 import { processStoredEvent } from "@/lib/queue";
 import { writeViewsDown } from "@/lib/view-nights";
 import { getMeFresh as getMe } from "@/lib/instagram";
+import { sameSecret } from "@/lib/same-secret";
 
 export const maxDuration = 60;
 
@@ -16,8 +17,7 @@ export const maxDuration = 60;
  * retries, also call it every minute from Supabase pg_cron (see supabase/cron.sql).
  */
 export async function GET(req: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`) return new Response("Unauthorized", { status: 401 });
+  if (!sameSecret(req.headers.get("authorization")?.replace(/^Bearer /, ""), process.env.CRON_SECRET)) return new Response("Unauthorized", { status: 401 });
 
   const out: Record<string, unknown> = {};
 

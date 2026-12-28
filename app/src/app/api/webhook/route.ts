@@ -4,6 +4,7 @@ import { db } from "@/lib/supabase/admin";
 import { verifySignature } from "@/lib/instagram";
 import { dedupeKey, type WebhookPayload } from "@/lib/engine";
 import { handleClaimed } from "@/lib/queue";
+import { sameSecret } from "@/lib/same-secret";
 
 export const maxDuration = 60;
 
@@ -13,7 +14,7 @@ export async function GET(req: Request) {
   const mode = url.searchParams.get("hub.mode");
   const token = url.searchParams.get("hub.verify_token");
   const challenge = url.searchParams.get("hub.challenge");
-  if (mode === "subscribe" && token && token === process.env.IG_VERIFY_TOKEN) {
+  if (mode === "subscribe" && sameSecret(token, process.env.IG_VERIFY_TOKEN)) {
     return new Response(challenge ?? "", { status: 200 });
   }
   return new Response("Forbidden", { status: 403 });

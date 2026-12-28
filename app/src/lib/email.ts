@@ -58,6 +58,14 @@ async function log(contactId: string | null, kind: string, subject: string, prov
   await db().from("email_log").insert({ contact_id: contactId, kind, subject, provider_id: providerId, status });
 }
 
+const PER_DAY = 3;
+/** Anybody can fill in somebody else's address in the chat: the app may not be used to flood it. */
+async function enough(contactId: string) {
+  const since = new Date(Date.now() - 86400_000).toISOString();
+  const { count } = await db().from("email_log").select("id", { count: "exact", head: true }).eq("contact_id", contactId).eq("status", "sent").gte("created_at", since);
+  return (count ?? 0) >= PER_DAY;
+}
+
 /** Transactional: the resource the person asked for. */
 export async function sendResourceEmail(opts: {
   contactId: string;
@@ -70,7 +78,7 @@ export async function sendResourceEmail(opts: {
   const c = client();
   if (!c) return { skipped: true as const };
   const f = await from();
-  if (!f.from) return { skipped: true as const };
+  if (!f.from || (await enough(opts.contactId))) return { skipped: true as const };
   const button = opts.resourceUrl
     ? `<p style="margin:24px 0"><a href="${esc(opts.resourceUrl)}" style="background:#111;color:#fff;padding:12px 20px;border-radius:8px;text-decoration:none;display:inline-block">${esc(opts.resourceTitle || "Open the resource")}</a></p>`
     : "";

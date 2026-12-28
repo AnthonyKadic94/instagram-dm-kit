@@ -1,7 +1,7 @@
 import "server-only";
 import { redirect } from "next/navigation";
 import { authClient } from "./supabase/server";
-import { twoStepOn } from "./two-step";
+import { isEnded, loginRules } from "./two-step";
 
 export function isOwnerEmail(email: string | undefined | null) {
   const owner = (process.env.OWNER_EMAIL || "").trim().toLowerCase();
@@ -14,8 +14,10 @@ export async function loginState(): Promise<{ email: string | null; needsCode: b
   // getClaims verifies the login token locally (asymmetric signing keys), so no round trip to Supabase per click.
   const { data } = await supabase.auth.getClaims();
   const email = typeof data?.claims?.email === "string" ? data.claims.email : null;
-  if (!isOwnerEmail(email)) return { email: null, needsCode: false };
-  return { email, needsCode: data?.claims?.aal !== "aal2" && (await twoStepOn()) };
+  if (!data || !isOwnerEmail(email)) return { email: null, needsCode: false };
+  const rules = await loginRules();
+  if (isEnded(rules, data.claims)) return { email: null, needsCode: false };
+  return { email, needsCode: data.claims.aal !== "aal2" && rules.twoStep };
 }
 
 /** The signed-in owner's email, or null. For API routes, which answer 401 instead of redirecting. */

@@ -2,7 +2,7 @@ import "server-only";
 import { db } from "./supabase/admin";
 import * as ig from "./instagram";
 import { appUrl, sendResourceEmail } from "./email";
-import { fill } from "./variables";
+import { fill, plainName } from "./variables";
 import { checkFollow, claimAdvance, loadRun, logMessage, pb, track, vars, wait, type Loaded } from "./engine-data";
 import { askInText, fitBytes, profileUrl, sendButtons, sendFollowGate, sendStep, sendText, stepButtons } from "./engine-send";
 import { afterChoice, buttonAction, choices, nextStep, PLAIN_TEXT_MAX, splits, stepsAfter, waitsForTap, type Contact, type Run, type Step } from "./types";
@@ -156,12 +156,13 @@ export async function executeRun(runId: string, known: Loaded | null = null): Pr
           await sendStep(contact, step, fill(step.text, v), automation.resource_url ? [{ type: "web_url", title: step.button_label, url: link }] : [], first);
           await track("resource_delivered", meta);
           if (step.send_email && contact.email && !run.data?.no_email) {
+            const inEmail = vars({ ...contact, name: plainName(contact.name) || plainName(contact.username?.replaceAll(".", " ")) }, automation);
             try {
               const r = await sendResourceEmail({
                 contactId: contact.id,
                 to: contact.email,
-                subject: fill(automation.email_subject || `Here's ${automation.resource_title || "your resource"}`, v),
-                body: fill(automation.email_body || `Hey {first_name},\n\nAs promised, here's {resource_title}. Enjoy!`, v),
+                subject: fill(automation.email_subject || `Here's ${automation.resource_title || "your resource"}`, inEmail),
+                body: fill(automation.email_body || `Hey {first_name},\n\nAs promised, here's {resource_title}. Enjoy!`, inEmail),
                 resourceUrl: automation.resource_url ? link : null,
                 resourceTitle: automation.resource_title,
               });
