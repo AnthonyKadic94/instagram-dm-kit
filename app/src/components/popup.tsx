@@ -1,19 +1,23 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { spring } from "./nav";
 
+const never = () => () => {};
+
 /** Pop-up in the middle of the screen. Tapping outside it or pressing Escape cancels. */
 export function Popup({ open, title, text, onCancel, children, body }: { open: boolean; title: string; text: React.ReactNode; onCancel: () => void; children: React.ReactNode; /** Longer content between the text and the buttons; makes the pop-up wider and scrollable. */ body?: React.ReactNode }) {
+  // Not in the first drawing: a pop-up that is open right away has to match what the server sent.
+  const ready = useSyncExternalStore(never, () => true, () => false);
   useEffect(() => {
     if (!open) return;
     const esc = (e: KeyboardEvent) => e.key === "Escape" && onCancel();
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, [open, onCancel]);
-  if (typeof document === "undefined") return null;
+  if (!ready) return null;
   // Straight into <body>: inside the page it would end up underneath the dock.
   return createPortal(
     <AnimatePresence>

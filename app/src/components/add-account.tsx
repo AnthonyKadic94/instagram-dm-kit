@@ -111,12 +111,13 @@ export function AddAccount({ login, added }: { login: boolean; /** Just back fro
     <>
       <button type="button" className="btn-primary" onClick={begin}>Add account</button>
       {done ? (
-        <Popup open={open} onCancel={close} title={`${done.name ? `@${done.name}` : "The account"} is added`} text="One last thing, so it can send DMs. In the Instagram app, as the new account:"
+        <Popup open={open} onCancel={close} title={`${done.name ? `@${done.name}` : "The account"} is added`} text="One last thing, so it can send DMs. Do this on your phone: instagram.com on a laptop doesn't have this switch."
           body={
             <>
               {list([
-                <>Tap <Tap>☰</Tap> → <Tap>Messages and story replies</Tap> → <Tap>Message controls</Tap></>,
-                <>Under “Connected tools”, turn on <Tap>Allow access to messages</Tap></>,
+                <>Open the Instagram app, and switch to the new account.</>,
+                <>On its profile, tap <Tap>☰</Tap> → <Tap>Messages and story replies</Tap> → <Tap>Message controls</Tap></>,
+                <>Under “Connected tools”, turn on <Tap>Allow access to messages</Tap>. Can&apos;t find it? Search for it at the top of the settings.</>,
               ])}
               {done.problem && <p role="alert" className="mt-4 rounded-2xl bg-orange/15 px-4 py-3 text-sm">Instagram doesn&apos;t send its comments to this app yet. Open the account, and click “Subscribe account to webhooks” in Settings → Instagram. ({done.problem})</p>}
             </>

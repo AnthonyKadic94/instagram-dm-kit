@@ -1,6 +1,6 @@
 {
- "version": "2026.12.30-2310",
- "name": "1.61",
+ "version": "2026.12.30-2333",
+ "name": "1.62",
  "database": "0e311f24c6c88ce0",
  "files": {
   ".env.example": "af3f473ddba2cb027c6f7d2c7fc397580c36615af44523c7135f1841550f9763",
@@ -99,7 +99,7 @@
   "src/app/r/[id]/route.ts": "0d4aaa8f44f7ad9f61806811c9e908926098d376dc80bed66ee97cec61ac86cc",
   "src/components/accounts.tsx": "56d0f1ffc2356419f1039b7ec4940bd4837ed7978db66f54c43afc5492a6776d",
   "src/components/activity.tsx": "c2d6cd664c183e9996f19c18756b1dc4a73c2cf17ca15d96f2ee7740b82f7c14",
-  "src/components/add-account.tsx": "9cb0385156f8f81ca687ca9c6c1f1929a7fd30a49ff8fb6a0ba2abf195caff78",
+  "src/components/add-account.tsx": "84349463a6cda0d1aaea73529a9a9227b6198c8bc444f9f8de13ee01550d7826",
   "src/components/ask-claude.tsx": "d6322e82c068559200c9abec9eb228c257ac4f96c4e12dea5e83500d881c5f10",
   "src/components/avatar.tsx": "e389fb81bcdea937ac3493e4e058dbb0354bf46e5e92af49ecfc5e9426cdff01",
   "src/components/button-text.tsx": "4f57c1a2bdb0074241d3418bb8666fb97c809bb131c1fe360835121120bb3879",
@@ -126,7 +126,7 @@
   "src/components/nav.tsx": "9f0d38f55ee310f4b40edaeb422860142f2801afd03cae97ee5a53d1b3ec418a",
   "src/components/overview-activity.tsx": "1c20ea7fde2b90e252e680f63887bb95c1349a9ce74aa41688a5dd597b076ac3",
   "src/components/pencil-icon.tsx": "86488818f8d820169e430f6828a7967c5a20a30849ff7d79132ab6ef8a30c650",
-  "src/components/popup.tsx": "d2f5ee5abb317cb7471b0f4eee7a4fc1f35655927b9a7a38e2a63c9c3d041eb5",
+  "src/components/popup.tsx": "5bf5bce6597736f8849cdfff0739f26c334d4e7ecdf9fba1a62b44f0baf12d7e",
   "src/components/private.tsx": "5d8f1df4b2d0ac9b5730cd72681271aafcb66ce629f4fe50a8b40be1d5b09996",
   "src/components/remove-account.tsx": "715b2ec8b81a5809443a6952608f3579aa6606ef1aae2dd21e4c74f93e1792d5",
   "src/components/remove-automation.tsx": "8fcd90b0c4d753bce89ad6db8ae1f42582347ec3b5b66452cdcc6fd89a0453b5",
