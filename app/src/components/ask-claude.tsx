@@ -17,8 +17,8 @@ const TODO = {
 };
 
 /** Some things only Claude can do, in the app's folder on the computer. Says how, also for who doesn't know where that folder is. */
-export function AskClaude({ todo, version }: { todo: keyof typeof TODO; /** The version it is about: "1.5". */ version?: string }) {
-  const [open, setOpen] = useState(false);
+export function AskClaude({ todo, version, news }: { todo: keyof typeof TODO; /** The version it is about: "1.5". */ version?: string; /** Shown first: what is new. The steps come after a tap on Update. */ news?: { title: string; text: string; list: React.ReactNode } }) {
+  const [open, setOpen] = useState<false | "news" | "steps">(false);
   const [copied, setCopied] = useState<"" | "yes" | "no">("");
   const { check, ask, then } = TODO[todo];
   const title = `How to install the newest update${version ? ` (v${version})` : ""}`;
@@ -27,13 +27,24 @@ export function AskClaude({ todo, version }: { todo: keyof typeof TODO; /** The 
   const steps = [
     <>Open the <b>Claude app</b> and click <b>Code</b>.</>,
     <>Start a new session and choose the folder <b>instagram-dm-kit</b>. Can&apos;t find it? Choose <b>Documents</b>, Claude will look for it.</>,
-    <>Paste this text and press Enter:</>,
+    <>Copy this text, paste it there and press Enter:</>,
   ];
+  const start = <button type="button" className="btn-primary" onClick={() => { setCopied(""); setOpen(news ? "news" : "steps"); }}>{news ? "See what’s new" : "How to update"}</button>;
+  const close = <button type="button" className="btn" onClick={() => setOpen(false)}>Close</button>;
+  if (news && open !== "steps") return (
+    <>
+      {start}
+      <Popup open={open === "news"} title={news.title} text={news.text} body={news.list} onCancel={() => setOpen(false)}>
+        <button type="button" className="btn-primary" onClick={() => setOpen("steps")}>Update</button>
+        {close}
+      </Popup>
+    </>
+  );
   return (
     <>
-      <button type="button" className="btn-primary" onClick={() => { setCopied(""); setOpen(true); }}>How to update</button>
+      {start}
       <Popup
-        open={open}
+        open={!!open}
         title={title}
         text="Do this on the computer where you set up the app."
         onCancel={() => setOpen(false)}
@@ -47,13 +58,14 @@ export function AskClaude({ todo, version }: { todo: keyof typeof TODO; /** The 
                 </li>
               ))}
             </ol>
-            <p className="mt-3 select-all break-words rounded-2xl bg-fill p-4 text-[14px]">{text}</p>
+            {/* Long, and nobody has to read it: a few lines show, the rest is there for who scrolls. */}
+            <div role="region" aria-label="The text for Claude" tabIndex={0} className="mt-3 max-h-[104px] overflow-y-auto rounded-2xl bg-fill px-4 py-3"><p className="select-all break-words text-[14px] text-muted">{text}</p></div>
             {copied === "no" && <p role="status" className="mt-2 text-[13px] text-red">Copying didn&apos;t work. Select the text and copy it yourself.</p>}
           </>
         }
       >
         <button type="button" className="btn-primary" onClick={copy}>{copied === "yes" ? "Copied ✓" : "Copy the text"}</button>
-        <button type="button" className="btn" onClick={() => setOpen(false)}>Close</button>
+        {close}
       </Popup>
     </>
   );

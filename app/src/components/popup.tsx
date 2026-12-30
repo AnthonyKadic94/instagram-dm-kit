@@ -22,7 +22,7 @@ export function Popup({ open, title, text, onCancel, children, body }: { open: b
           <motion.div role="alertdialog" aria-modal="true" aria-label={title} className={`flex max-h-[86dvh] w-full flex-col rounded-[28px] bg-solid p-6 ${body ? "max-w-xl" : "max-w-sm"} shadow-[0_24px_80px_rgba(20,21,23,0.3)]`} initial={{ scale: 0.92, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.95, opacity: 0 }} transition={spring} onClick={(e) => e.stopPropagation()}>
             <h2 className="card-title">{title}</h2>
             <p className="mt-1 text-[15px] text-muted">{text}</p>
-            {body && <div className="-mx-2 mt-4 min-h-0 overflow-y-auto px-2">{body}</div>}
+            {body && <div key={title} className="-mx-2 mt-4 min-h-0 overflow-y-auto px-2">{body}</div>}
             <div className="mt-5 flex shrink-0 flex-col gap-2 [&>button]:py-3">{children}</div>
           </motion.div>
         </motion.div>

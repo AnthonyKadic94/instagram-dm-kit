@@ -3,10 +3,27 @@
 import { useState } from "react";
 import type { UpdateStatus } from "@/lib/update";
 import { AskClaude } from "./ask-claude";
-import { Popup } from "./popup";
 
 /** What is new: only the titles, on one line. */
 const about = (s: UpdateStatus) => s.news.flatMap((v) => v.items).map((n) => n.title).join(" · ") || "Small improvements.";
+
+/** The button: first everything that is new since the version you have, also what came in versions you skipped. Then how to get it. */
+function UpdateButton({ status: s }: { status: UpdateStatus }) {
+  if (s.databaseBehind) return <AskClaude todo="database" version={s.name} />;
+  const list = (
+    <div className="space-y-5">
+      {s.news.map((v) => (
+        <section key={v.name}>
+          {s.news.length > 1 && <h3 className="mb-2 text-[13px] font-medium text-muted">Version {v.name}</h3>}
+          <ul className="space-y-3">
+            {v.items.map((n) => <li key={n.title}><b className="block text-[15px] font-semibold leading-snug">{n.title}</b><span className="text-[14px] text-muted">{n.text}</span></li>)}
+          </ul>
+        </section>
+      ))}
+    </div>
+  );
+  return <AskClaude todo="update" version={s.latestName} news={s.news.length ? { title: `What’s new in version ${s.latestName}`, text: `Added since your version ${s.name}.`, list } : undefined} />;
+}
 
 /** Overview, at the top: the database is behind, or there is something new. */
 export function UpdateNotice({ status: s }: { status: UpdateStatus }) {
@@ -26,35 +43,10 @@ export function UpdateNotice({ status: s }: { status: UpdateStatus }) {
         <span className="block text-[14px] text-muted">{s.databaseBehind ? "Some parts of the app may not work until Claude finishes it." : about(s)}</span>
       </span>
       <span className="flex gap-2">
-        <AskClaude todo={s.databaseBehind ? "database" : "update"} version={s.databaseBehind ? s.name : s.latestName} />
+        <UpdateButton status={s} />
         {!s.databaseBehind && <button type="button" onClick={notNow} className="btn">Not now</button>}
       </span>
     </section>
-  );
-}
-
-/** Everything that is new since the version you have, also what came in versions you skipped. */
-function WhatsNew({ status: s }: { status: UpdateStatus }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <button type="button" className="btn" onClick={() => setOpen(true)}>What&apos;s new</button>
-      <Popup open={open} title={`What's new in version ${s.latestName}`} text={`Everything that was added since your version ${s.name}.`} onCancel={() => setOpen(false)}
-        body={
-          <div className="space-y-5">
-            {s.news.map((v) => (
-              <section key={v.name}>
-                {s.news.length > 1 && <h3 className="mb-2 text-[13px] font-medium text-muted">Version {v.name}</h3>}
-                <ul className="space-y-3">
-                  {v.items.map((n) => <li key={n.title}><b className="block text-[15px] font-semibold leading-snug">{n.title}</b><span className="text-[14px] text-muted">{n.text}</span></li>)}
-                </ul>
-              </section>
-            ))}
-          </div>
-        }>
-        <button type="button" className="btn-primary" onClick={() => setOpen(false)}>Close</button>
-      </Popup>
-    </>
   );
 }
 
@@ -78,8 +70,7 @@ export function UpdateSettings({ status: s }: { status: UpdateStatus }) {
             {!s.databaseBehind && s.changed && " You changed this app yourself, so Claude keeps your changes."}
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
-            <AskClaude todo={s.databaseBehind ? "database" : "update"} version={s.databaseBehind ? s.name : s.latestName} />
-            {!s.databaseBehind && s.news.length > 0 && <WhatsNew status={s} />}
+            <UpdateButton status={s} />
           </div>
         </>
       )}

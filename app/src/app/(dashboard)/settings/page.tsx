@@ -81,7 +81,7 @@ export default async function Settings(props: PageProps<"/settings">) {
         <section className="card flex flex-wrap items-center justify-between gap-x-6 gap-y-4 p-5">
           <div className="min-w-0 flex-1 basis-64">
             <h2 className="card-title">Feedback and feature requests</h2>
-            <p className="mt-1 text-[13px] text-muted">We truly appreciate you taking the time to send us feedback. The button opens a message in your own email app, to <span className="inline-block select-all text-ink">{FEEDBACK_EMAIL}</span>.</p>
+            <p className="mt-1 text-[13px] text-muted">We truly appreciate you taking the time to send us feedback. The button opens a message in your own email app, to <span className="inline-block select-all text-ink">{FEEDBACK_EMAIL}</span></p>
           </div>
           <a href={feedback} className="btn-primary">Send by email</a>
         </section>
