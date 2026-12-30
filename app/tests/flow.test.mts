@@ -366,6 +366,192 @@ assert.equal(flow([{ ...direct, button_action: "none", button_label: "", text: "
   assert.equal(texts(from).length, 2); assert.match(texts(from)[0], /You're in/); assert.match(texts(from)[1], /Here you go/);
   assert.equal(who().newsletter_status, "subscribed");
 
+  // ---- they change their mind: the last button they tap counts
+  const answers = () => tables.events.filter((e) => e.run_id === tables.runs.at(-1)!.id && /^newsletter_/.test(e.type)).map((e) => e.type);
+  const now = () => { const r = tables.runs.at(-1)!; return [r.status, r.waiting_for ?? null, r.step_index]; };
+  const tap = async (action: string) => { from = sends().length; await processPayload(postbackFor(action)); return texts(from); };
+  const is = (got: string[], want: RegExp[], what: string) => { assert.equal(got.length, want.length, `${what}: ${got.join(" / ")}`); want.forEach((w, i) => assert.match(got[i], w, what)); };
+  const end = defaultSteps().length;
+
+  // yes, then maybe later: what they came for, without the email. Exactly what happened on 30 December: yes, later, yes, yes, later.
+  person({});
+  await begin("p5");
+  await processPayload(postbackFor("NL_YES"));
+  is(await tap("NL_NO"), [/No worries/, /Here you go/], "yes, then no");
+  assert.deepEqual([who().newsletter_status, who().newsletter_consent_at, who().newsletter_consent_text], ["none", null, null], "their yes is taken back");
+  assert.deepEqual(answers(), ["newsletter_declined"]); assert.equal(now()[0], "completed");
+  is(await tap("NL_YES"), [/best email/], "and yes again: only the email is still needed");
+  assert.equal(who().newsletter_status, "subscribed"); assert.deepEqual(answers(), ["newsletter_optin"]);
+  is(await tap("NL_YES"), [], "the same button twice: one answer");
+  is(await tap("NL_NO"), [/No worries/], "no again: the link isn't sent twice");
+  assert.deepEqual(now(), ["completed", null, end]); assert.equal(who().newsletter_status, "none"); assert.deepEqual(answers(), ["newsletter_declined"]);
+  is(await tap("NL_NO"), [], "no twice");
+
+  // no, then yes, and the email: thanks, and the link isn't sent twice
+  is(await tap("NL_YES"), [/best email/], "yes in the end");
+  from = sends().length;
+  await processPayload(dm({ message: { mid: "p5m", text: "jamie@example.com" } }));
+  is(texts(from), [/Got it/], "email after the link");
+  assert.equal(who().email, "jamie@example.com"); assert.deepEqual(now(), ["completed", null, end]);
+  assert.equal(tables.events.filter((e) => e.run_id === tables.runs.at(-1)!.id && e.type === "run_completed").length, 1);
+  // everything is known by now: only the answer changes
+  is(await tap("NL_NO"), [/No worries/], "no afterwards"); assert.equal(who().newsletter_status, "none"); assert.equal(who().email, "jamie@example.com");
+  is(await tap("NL_YES"), [/You're in/], "yes afterwards"); assert.equal(who().newsletter_status, "subscribed"); assert.equal(now()[0], "completed");
+
+  // days later the buttons still work, also when they never answered
+  person({});
+  await begin("p6");
+  tables.runs.at(-1)!.status = "expired";
+  is(await tap("NL_YES"), [/best email/], "yes after a few days");
+  tables.runs.at(-1)!.status = "expired";
+  is(await tap("NL_YES"), [/best email/], "asked again after a few days");
+  tables.runs.at(-1)!.status = "expired";
+  is(await tap("NL_NO"), [/No worries/, /Here you go/], "no after a few days");
+
+  // the very first button, tapped after a few days
+  person({});
+  await processPayload(comment("p6b", "agent", "USER1", "M8"));
+  tables.runs.at(-1)!.status = "expired";
+  is(await tap("OPEN"), [/Want me to add you/], "the first button after a few days");
+  tables.runs.at(-1)!.status = "completed";
+
+  // written instead of tapped, and an answer that means nothing is still asked again
+  person({});
+  await begin("p7");
+  await processPayload(postbackFor("NL_YES"));
+  from = sends().length;
+  await processPayload(dm({ message: { mid: "p7a", text: "what do you mean" } }));
+  await processPayload(dm({ message: { mid: "p7b", text: "Maybe later" } }));
+  is(texts(from), [/valid email/, /No worries/, /Here you go/], "written");
+
+  // yes right after no, while the link is still being sent: nothing gets mixed up
+  person({});
+  await begin("p8");
+  tables.runs.at(-1)!.status = "active"; tables.runs.at(-1)!.step_index = end - 1;
+  setTimeout(() => Object.assign(tables.runs.at(-1)!, { status: "completed", step_index: end }), 300);
+  is(await tap("NL_YES"), [/best email/], "waits until the link is sent");
+
+  // a message with a button is waiting: yes asks for the email, and that button keeps working
+  {
+    const [opening, permission, ask, deliver] = (["opening_dm", "newsletter_optin", "ask_email", "deliver"] as const).map((t) => defaultSteps().find((s) => s.type === t)!);
+    const more = { type: "message", text: "One more thing", button_action: "next", link_label: "Go on" } as Step;
+    tables.automations[0].steps = [opening, permission, ask, more, deliver];
+    for (const how of ["email", "button"]) {
+      person({});
+      await begin(`p9${how}`);
+      is(await tap("NL_NO"), [/No worries/, /One more thing/], "no");
+      is(await tap("NL_YES"), [/best email/], "yes at a later message");
+      assert.deepEqual(now(), ["waiting", "email", 2]);
+      is(await tap("OPEN"), [], "a much older button changes nothing"); assert.deepEqual(now(), ["waiting", "email", 2]);
+      if (how === "email") { await processPayload(dm({ message: { mid: "p9m", text: "jamie@example.com" } })); assert.deepEqual(now(), ["waiting", "next", 3]); }
+      tables.runs.at(-1)!.status = how === "email" ? "expired" : "waiting"; // a tap after a few days goes on too
+      is(await tap("NEXT"), [/Here you go/], how); assert.equal(now()[0], "completed");
+      is(await tap("NEXT"), [], "and only once");
+    }
+    // the question splits: no after yes goes on with the messages of "no"
+    const split = { ...permission, id: "s1", split: true } as Step;
+    tables.automations[0].steps = [opening, split, { ...ask, in: "s1.yes" } as Step, { type: "message", text: "For subscribers", button_action: "none", in: "s1.yes" } as Step, { type: "message", text: "No problem at all", button_action: "none", in: "s1.no" } as Step, deliver];
+    person({});
+    await begin("p10");
+    await processPayload(postbackFor("NL_YES"));
+    is(await tap("NL_NO"), [/No worries/, /No problem at all/, /Here you go/], "the path of no");
+    is(await tap("NL_YES"), [/best email/], "yes after the path of no");
+    tables.automations[0].steps = defaultSteps();
+  }
+
+  // ---- the owner sends the next message from the inbox
+  {
+    const { nextMessages, sendNext } = await import("../src/lib/engine-continue");
+    const [permission, ask, deliver] = (["newsletter_optin", "ask_email", "deliver"] as const).map((t) => defaultSteps().find((s) => s.type === t)!);
+    const more = { type: "message", text: "One more thing", button_action: "next", link_label: "Send it over" } as Step;
+    const gate = defaultSteps().find((s) => s.type === "follow_gate")!;
+    const start = async (id: string) => {
+      for (const r of tables.runs) r.started_at = new Date(Date.now() - 1000).toISOString(); // never two in the same millisecond
+      await processPayload(comment(id, "agent", "USER1", "M8"));
+    };
+    const next = async () => (await nextMessages(who().id)).map((m) => `${m.key}|${m.label ?? ""}|${m.text.slice(0, 12)}`);
+    const push = async (key = "") => { from = sends().length; await sendNext(who().id, key); return texts(from); };
+    const count = (type: string) => tables.events.filter((e) => e.run_id === tables.runs.at(-1)!.id && e.type === type).length;
+    tables.automations[0].steps = [gate, more, permission, ask, deliver];
+
+    // already following, tapped after days, nothing came: the owner sends it on, step by step
+    follows = true;
+    person({ last_inbound_at: null });
+    await start("n1");
+    assert.deepEqual(now(), ["waiting", "next", 1]);
+    assert.deepEqual(await next(), [], "they never wrote: Instagram doesn't allow it");
+    is(await push(), [], "and nothing is sent either");
+    tables.runs.at(-1)!.status = "expired";
+    Object.assign(who(), { last_inbound_at: new Date(Date.now() - 25 * 3600_000).toISOString() });
+    assert.deepEqual(await next(), [], "more than a day ago");
+    Object.assign(who(), { last_inbound_at: new Date().toISOString() });
+    assert.equal((await next()).length, 1);
+    is(await push(), [/Want me to add you/], "the question about emails is next");
+    assert.deepEqual(sends().at(-1)!.body.recipient, { id: "USER1" }, "a normal DM, not a second answer to the comment");
+    assert.deepEqual([count("opened"), count("next_tapped")], [1, 0], "the tap wasn't theirs, so it isn't counted");
+    // their own tap on that question works as always
+    is(await tap("NL_YES"), [/best email/], "their own answer");
+    // and past the email question the owner sends the link; nobody is signed up without an address
+    assert.match((await next())[0], /Here you go/);
+    is(await push(), [/Here you go/], "the link");
+    assert.equal(who().newsletter_status, "none"); assert.equal(now()[0], "completed");
+    assert.deepEqual(await next(), [], "nothing left"); is(await push(), [], "and not twice");
+
+    // the owner never says yes to emails for someone
+    person({ last_inbound_at: null });
+    await start("n2");
+    await processPayload(postbackFor("NEXT"));
+    assert.equal(now()[1], "newsletter");
+    const both = sends().length; await Promise.all([sendNext(who().id, ""), sendNext(who().id, "")]);
+    is(texts(both), [/Here you go/], "a double click sends it once"); assert.equal(who().newsletter_status, "none");
+
+    // from the chat in Instagram on the owner's phone: the words of a button count as a tap
+    const echo = (text: string, more: object = {}) => ({ object: "instagram", entry: [{ id: "BIZ", messaging: [{ sender: { id: "BIZ" }, recipient: { id: "USER1" }, message: { mid: `echo${Math.random()}`, is_echo: true, text, ...more } }] }] });
+    const phone = async (text: string) => { from = sends().length; await processPayload(echo(text)); return texts(from); };
+    person({ last_inbound_at: null });
+    await start("n5");
+    is(await phone("Send it over"), [], "they never wrote: Instagram doesn't allow it");
+    tables.runs.at(-1)!.status = "expired";
+    Object.assign(who(), { last_inbound_at: new Date().toISOString() });
+    is(await phone("Hey, sorry for the wait! I'll send it over"), [], "an ordinary message starts nothing");
+    tables.settings[0].global_pause = true; is(await phone("Send it over"), [], "not while everything is paused"); tables.settings[0].global_pause = false;
+    is(await phone("send it over 🙌"), [/Want me to add you/], "the words of the button");
+    is(await phone("Want me to add you?"), [], "what the app itself sends starts nothing");
+    is(await tap("NL_YES"), [/best email/], "they answer");
+    is(await phone("Send it over"), [/Here you go/], "stuck at the email question: an earlier button works too"); assert.equal(now()[0], "completed"); assert.equal(who().newsletter_status, "none");
+    is(await phone("Send it over"), [], "only once");
+    // and if Instagram reports a tap by the owner, it does the same
+    person({ last_inbound_at: null });
+    await start("n6");
+    Object.assign(who(), { last_inbound_at: new Date().toISOString() });
+    const own = async (action: string) => { from = sends().length; await processPayload({ object: "instagram", entry: [{ id: "BIZ", messaging: [{ sender: { id: "BIZ" }, recipient: { id: "USER1" }, postback: { mid: `own${Math.random()}`, title: "x", payload: `RUN:${tables.runs.at(-1)!.id}:${action}` } }] }] }); return texts(from); };
+    is(await own("NEXT"), [/Want me to add you/], "a tap of the owner");
+    is(await own("NL_YES"), [/Here you go/], "never a yes to emails for someone else"); assert.equal(who().newsletter_status, "none");
+    assert.equal(tables.contacts.some((c) => c.igsid === "BIZ"), false);
+
+    // several buttons: the owner chooses
+    tables.automations[0].steps = [{ ...more, id: "s1", more_buttons: [{ key: "b", label: "Guide", action: "next" }] } as Step, { type: "message", text: "The video", button_action: "none", in: "s1.a" } as Step, { type: "message", text: "The guide", button_action: "none", in: "s1.b" } as Step];
+    person({});
+    await start("n3");
+    Object.assign(who(), { last_inbound_at: new Date().toISOString() });
+    assert.deepEqual(await next(), ["a|Send it over|The video", "b|Guide|The guide"]);
+    is(await push("c"), [], "a button that doesn't exist"); is(await phone("send it"), [], "not clear which"); is(await phone("Guide"), [/The guide/], "the chosen one, from the phone");
+    person({});
+    await start("n3b");
+    Object.assign(who(), { last_inbound_at: new Date().toISOString() });
+    is(await push("b"), [/The guide/], "the chosen one");
+
+    // the conversation stopped, and they tap a button further up: the message they were at comes again
+    tables.automations[0].steps = [gate, more, permission, ask, deliver];
+    person({});
+    await start("n4");
+    await processPayload(postbackFor("NEXT")); await processPayload(postbackFor("NL_YES"));
+    is(await tap("FOLLOWED"), [], "not while it still waits");
+    tables.runs.at(-1)!.status = "expired";
+    is(await tap("FOLLOWED"), [/best email/], "an older button after a few days"); assert.deepEqual(now(), ["waiting", "email", 3]);
+    tables.automations[0].steps = defaultSteps();
+  }
+
   // already a subscriber: no questions at all
   person({ email: "jamie@example.com", newsletter_status: "subscribed" });
   from = sends().length;
@@ -564,6 +750,8 @@ console.log(`✅ all flow assertions passed (${calls.length} Instagram API calls
     ["the first DM splits, started by a DM", [first, say("Great", "s1.a"), say("Pity", "s1.b"), deliver], false, [pick("a")], "dm_keyword"],
     ["yes to emails", consent, false, [go, go, says("j@x.co")]],
     ["no to emails has its own message", consent, false, [go, no]],
+    ["yes to emails, then writes maybe later", consent, false, [go, go, says("maybe later")]],
+    ["the same without a split", [opening, permission, ask, deliver], false, [go, go, says("not now")]],
   );
   // The follow check splits: who just followed had a message already, so they don't get "Hey" again.
   const gate = { ...newStep("follow_gate"), id: "s1", split: true } as Step;

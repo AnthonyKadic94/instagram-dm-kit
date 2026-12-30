@@ -267,6 +267,10 @@ export function stepsAfter(steps: Step[], i: number, key?: string): Step[] {
   return [...seen].sort((x, y) => x - y).map((j) => steps[j]);
 }
 
+/** They said yes to emails, and at the email question (step i) they don't want to after all: on with the path of "no", or else with what comes after the question. */
+export const insteadOfEmail = (steps: Step[], question: number, i: number) =>
+  splits(steps[question]) && !stepsAfter(steps, question, "no").includes(steps[i]) ? afterChoice(steps, question, "no") : nextStep(steps, i);
+
 /** Does this step open a link with one of its buttons? */
 export const hasLink = (s: Step) => s.type === "deliver" || choices(s).some((c) => c.action === "link");
 /** All links people can open in this automation. */

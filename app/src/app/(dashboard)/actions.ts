@@ -24,6 +24,7 @@ import { liveStarters, otherTriggers, saveTriggers, sortTriggers, withTriggers }
 import { fileUrl, libraryItem } from "@/lib/library";
 import { attachmentType, textProblem } from "@/lib/library-items";
 import * as ig from "@/lib/instagram";
+import { sendNext } from "@/lib/engine-continue";
 import { forgetPerson } from "@/lib/forget";
 import { withAccount } from "@/lib/account-scope";
 import { accounts, currentAccount } from "@/lib/accounts";
@@ -301,6 +302,17 @@ export async function sendManualReply(contactId: string, text: string, replaces?
   if (replaces) await db().from("messages").delete().eq("id", replaces).eq("contact_id", contactId).eq("payload->>failed", "true");
   revalidatePath("/inbox");
   return { id: data?.id, error };
+}
+
+/** Inbox: the owner sends the next message of the automation, for someone whose conversation stopped. */
+export async function sendNextMessage(contactId: string, key: string): Promise<{ error?: string }> {
+  await requireOwner();
+  const run = await sendNext(String(contactId), String(key));
+  revalidatePath("/inbox");
+  if (!run) return { error: "This conversation has moved on already." };
+  if (run.status === "failed") return { error: whyNotSent(new Error((run as { error?: string }).error || "Instagram didn't accept it.")) };
+  if (run.waiting_for === "retry") return { error: "Instagram is busy. The app tries again by itself in 2 minutes." };
+  return {};
 }
 
 // ------------------------------------------------------------------ settings

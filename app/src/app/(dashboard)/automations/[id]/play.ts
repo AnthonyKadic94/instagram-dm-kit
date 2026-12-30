@@ -1,6 +1,6 @@
 import { extractEmail, matchChoice, MAX_TRIES, saysNo, saysSkip, saysYes } from "@/lib/replies";
 import { fill as fillIn, personVars } from "@/lib/variables";
-import { afterChoice, buttonLink, choices, nextStep, parentOf, pathChoices, splits, stepsAfter, waitsForTap, type Automation, type Step } from "@/lib/types";
+import { afterChoice, buttonLink, choices, insteadOfEmail, nextStep, parentOf, pathChoices, splits, stepsAfter, waitsForTap, type Automation, type Step } from "@/lib/types";
 
 /**
  * Plays an automation in the phone preview, with what the example person does. It has to do the same as the real engine
@@ -19,7 +19,7 @@ export type Played = { items: Item[]; /** What it waits for, and at which step. 
 export function play(a: Automation, follower: boolean, answers: Answer[], where: (url: string | null) => string, keyword = ""): Played {
   const items: Item[] = [];
   const comment = a.trigger_type === "comment";
-  let opened = !comment, named = opened, follows = follower, email = "", noEmail = false, tries = 0, at = 0;
+  let opened = !comment, named = opened, follows = follower, email = "", noEmail = false, tries = 0, at = 0, saidYes = -1; // saidYes = the question about emails they said yes to
   let waiting: Waiting | null = null;
 
   const note = (text: string) => { items.push({ kind: "note", text }); };
@@ -90,7 +90,10 @@ export function play(a: Automation, follower: boolean, answers: Answer[], where:
       if (answer === "no") {
         if (asks) noEmail = true;
         if (s.no_reply) say(s.no_reply);
-      } else if (s.yes_reply && (email || !asks)) say(s.yes_reply);
+      } else {
+        saidYes = at;
+        if (s.yes_reply && (email || !asks)) say(s.yes_reply);
+      }
     }
     next(to);
     run();
@@ -108,6 +111,13 @@ export function play(a: Automation, follower: boolean, answers: Answer[], where:
     if (waiting === "email" && s.type === "ask_email") {
       opened = true;
       const found = extractEmail(text);
+      const question = a.steps[saidYes];
+      if (!found && !(s.allow_skip && saysSkip(text)) && question?.type === "newsletter_optin" && saysNo(text)) { // they change their mind
+        if (question.no_reply) say(question.no_reply);
+        noEmail = true; waiting = null; tries = 0;
+        at = insteadOfEmail(a.steps, saidYes, at);
+        return run();
+      }
       if (found) {
         email = found;
         if (s.confirm_text) say(s.confirm_text);

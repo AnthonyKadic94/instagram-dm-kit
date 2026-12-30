@@ -3,6 +3,7 @@ import { withAccount } from "@/lib/account-scope";
 import { currentAccount } from "@/lib/accounts";
 import { db } from "@/lib/supabase/admin";
 import { after } from "next/server";
+import { nextMessages } from "@/lib/engine-continue";
 import { profileIsOld, refreshProfile } from "@/lib/engine-data";
 import { publicProfile, type PublicProfile } from "@/lib/instagram";
 import { sharedItems } from "@/lib/shared";
@@ -45,6 +46,7 @@ export default async function Inbox(props: PageProps<"/inbox">) {
   if (usernames.length) await Promise.race([lookups, new Promise((r) => setTimeout(r, 2000))]);
   const contact = recent?.find((r) => r.id === selected);
   const windowOpen = isWithin24h(contact?.last_inbound_at);
+  const upNext = contact && windowOpen ? await nextMessages(contact.id) : [];
   const who = (c: { username: string | null; name: string | null }) => (c.username ? `@${c.username}` : c.name || "Unknown");
 
   return (
@@ -96,7 +98,7 @@ export default async function Inbox(props: PageProps<"/inbox">) {
               <LinkButton href={`/contacts/${contact.id}`} className="btn btn-sm shrink-0">Details</LinkButton>
             </div>
           )}
-          {contact && <Chat key={contact.id} contactId={contact.id} messages={(msgs || []) as ChatMessage[]} windowOpen={windowOpen} username={contact.username} name={contact.name} profiles={profiles} />}
+          {contact && <Chat key={contact.id} contactId={contact.id} messages={(msgs || []) as ChatMessage[]} windowOpen={windowOpen} upNext={upNext} username={contact.username} name={contact.name} profiles={profiles} />}
         </div>
       </div>
     </RevealPage>

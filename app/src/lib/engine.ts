@@ -9,11 +9,13 @@ import { addTriggers, otherTriggers } from "./triggers";
 import { checkFollow, claimAdvance, loadRun, logMessage, profileIsOld, refreshProfile, settings, track, upsertContact, vars, type Loaded, type WithCustom } from "./engine-data";
 import { sendFollowGate, sendText } from "./engine-send";
 import { extractEmail, matchChoice, MAX_TRIES, saysNo, saysSkip, saysYes } from "./replies";
+import { ownerTapped, ownerWrote } from "./engine-continue";
 import { executeRun } from "./engine-run";
+import { afterEmail, belongsToBack, changeMind, goBack, isButtonOf, saveConsent, wasElsewhere } from "./engine-mind";
 import { afterChoice, buttonAction, choices, mediaIds, nextNumber, nextStep, pathChoices, pathOf, splits, stepsAfter, triggersOf, type Automation, type Contact, type Run } from "./types";
 
 /* The engine: what comes in from Instagram, and which conversation it starts or continues.
-   engine-run.ts runs the steps, engine-send.ts sends, engine-data.ts reads and writes the database. */
+   engine-run.ts runs the steps, engine-mind.ts is for who changes their mind about emails, engine-send.ts sends, engine-data.ts reads and writes the database. */
 
 // =====================================================================
 // Entry point: one webhook payload from Meta
@@ -190,14 +192,23 @@ async function startRun(automation: Automation, contactId: string, start: { comm
 // =====================================================================
 
 async function handleMessaging(ev: MessagingEvent) {
-  if (ev.message?.is_echo || ev.read || ev.reaction || ev.message?.is_deleted) return;
+  if (ev.read || ev.reaction || ev.message?.is_deleted) return;
+  if (ev.message?.is_echo) { // sent from this account: by the app, or by the owner in Instagram
+    if (ev.message.text && ev.recipient?.id && !(await settings())?.global_pause) await ownerWrote(ev.recipient.id, ev.message.text);
+    return;
+  }
   const igsid = ev.sender?.id;
   // A tap on a button says which conversation it belongs to: read that right away, next to the rest.
   const [, tapped, action] = (ev.postback?.payload || ev.message?.quick_reply?.payload || "").match(/^RUN:([^:]+):([^:]+)/) || [];
   const conversation = tapped ? loadRun(tapped) : null;
   const s = await settings();
   const own = s?.ig_user_id || (await firstAccountOnly(process.env.IG_USER_ID));
-  if (!igsid || igsid === own) return;
+  if (!igsid) return;
+  if (igsid === own) {
+    const theirs = await conversation;
+    if (theirs && !s?.global_pause) await ownerTapped(theirs, action);
+    return;
+  }
 
   const contact = await upsertContact(igsid, { last_inbound_at: new Date().toISOString() });
   const text = ev.message?.text?.trim() || ev.postback?.title || null;
@@ -276,10 +287,9 @@ async function handleFreeText(run: Run, text: string, contact: Contact): Promise
       const email = extractEmail(text);
       if (!email) {
         if (step.type === "ask_email" && step.allow_skip && saysSkip(text)) return handleAction(await loadRun(run.id), "SKIP_EMAIL", contact).then(() => true);
+        if (saysNo(text) && (await changeMind({ ...loaded, run }, false))) return true; // "maybe later", written instead of tapped
         if (run.attempts >= MAX_TRIES) {
-          // give up asking; continue without email
-          await claimAdvance(run, nextStep(loaded.automation.steps, run.step_index));
-          await executeRun(run.id);
+          await afterEmail({ ...loaded, run }); // give up asking; continue without email
           return true;
         }
         await db().from("runs").update({ attempts: run.attempts + 1 }).eq("id", run.id);
@@ -292,8 +302,7 @@ async function handleFreeText(run: Run, text: string, contact: Contact): Promise
         track("email_collected", { automation_id: loaded.automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id }),
         step.type === "ask_email" && step.confirm_text ? sendText(person, fill(step.confirm_text, vars(person, loaded.automation))) : null,
       ]);
-      const moved = await claimAdvance(run, nextStep(loaded.automation.steps, run.step_index));
-      if (moved) await executeRun(run.id, { run: moved, automation: loaded.automation, contact: person });
+      await afterEmail({ run, automation: loaded.automation, contact: person });
       return true;
     }
     case "newsletter":
@@ -320,16 +329,30 @@ async function knowName(contact: Contact) {
   if (!contact.name) await refreshProfile(contact);
 }
 
-async function handleAction(loaded: Loaded | null, action: string, contact: Contact) {
+async function handleAction(loaded: Loaded | null, action: string, contact: Contact): Promise<void> {
   if (!loaded || loaded.contact.id !== contact.id) return;
   const { run, automation } = loaded;
   const step = automation.steps[run.step_index];
+  // Past that question already: they change their mind.
+  if (action.startsWith("NL_") && step?.type !== "newsletter_optin" && ((await changeMind(loaded, action === "NL_YES")) || run.status !== "expired")) return;
+  // Asked for their email again, but they go on with the message they were at.
+  if (belongsToBack(run, automation.steps, action)) {
+    await goBack(run);
+    const now = await loadRun(run.id);
+    return now && !wasElsewhere(now.run) ? handleAction(now, action, contact) : undefined;
+  }
   // A tap on the first message proves it arrived, also when Instagram's answer got lost and we thought it had failed.
   const arrived = run.status === "failed" && ((action === "OPEN" && step?.type === "opening_dm") || (action === "FOLLOWED" && step?.type === "follow_gate" && run.step_index === 0)
     || (!!run.comment_id && !run.data?.opened && ((action.startsWith("NL_") && step?.type === "newsletter_optin") || ((action === "NEXT" || action.startsWith("PICK.")) && step?.type === "message"))));
-  // Following can take someone a few days. Their tap opens Instagram's 24 hours again, so the conversation can go on.
-  const late = run.status === "expired" && action === "FOLLOWED" && step?.type === "follow_gate";
+  // People often answer after a few days. Their tap opens Instagram's 24 hours again, so the conversation goes on where it was.
+  const late = run.status === "expired";
   if ((run.status !== "waiting" && !arrived && !late) || !step) return; // stale button: ignore
+
+  // An older button, after the conversation stopped: they want to go on. The message they were at comes again.
+  if (late && !isButtonOf(step, action) && !(action === "OPEN" && run.waiting_for === "open")) {
+    const again = await claimAdvance(run, run.step_index);
+    return again ? executeRun(run.id, { run: again, automation, contact }) : undefined;
+  }
 
   // One of several buttons. It has to belong to the message they are at now. If the owner changed the buttons since, the first one counts.
   if (action.startsWith("PICK.") && action.split(".")[1] !== step.id) return;
@@ -379,8 +402,7 @@ async function handleAction(loaded: Loaded | null, action: string, contact: Cont
     case "SKIP_EMAIL": {
       if (step.type !== "ask_email") return;
       await answered(run, contact);
-      const moved = await claimAdvance(run, nextStep(automation.steps, run.step_index));
-      if (moved) await Promise.all([track("email_skipped", { automation_id: automation.id, contact_id: contact.id, run_id: run.id }), goOn(moved)]);
+      if (await afterEmail({ run, automation, contact })) await track("email_skipped", { automation_id: automation.id, contact_id: contact.id, run_id: run.id });
       return;
     }
     case "NL_YES":
@@ -394,9 +416,7 @@ async function handleAction(loaded: Loaded | null, action: string, contact: Cont
       const moved = await claimAdvance(run, afterChoice(automation.steps, run.step_index, yes ? "yes" : "no"), !yes && asksEmail ? { data: { ...run.data, no_email: true } } : {});
       if (!moved) return;
       if (yes) {
-        const consent = { newsletter_status: "subscribed" as const, newsletter_consent_at: new Date().toISOString(), newsletter_consent_text: step.text };
-        await db().from("contacts").update(consent).eq("id", contact.id);
-        Object.assign(contact, consent);
+        await saveConsent(contact, step.text);
         await track("newsletter_optin", { automation_id: automation.id, contact_id: contact.id, run_id: run.id, media_id: run.media_id });
         if (step.yes_reply && (contact.email || !asksEmail)) await sendText(contact, fill(step.yes_reply, vars(contact, automation)));
       } else {

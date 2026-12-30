@@ -10,6 +10,8 @@ export const saysNo = (text: string) => /^(n|no|nope|nein|nah|non|later|maybe la
 export const MAX_TRIES = 3;
 
 const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+/** The same words; capitals, emoji and punctuation don't matter. */
+export const sameWords = (a: string, b: string) => !!plain(a) && plain(a) === plain(b);
 /** Which of several buttons someone means who writes instead of tapping: its number, its text or a part of it, or yes/no. Null when that isn't clear. */
 export function matchChoice<T extends { label: string }>(text: string, buttons: T[]): T | null {
   const said = plain(text);

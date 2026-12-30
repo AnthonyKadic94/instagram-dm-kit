@@ -3,7 +3,8 @@
 import { TIME_ZONE } from "@/lib/timezone";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { sendLibraryItem, sendManualReply } from "../actions";
+import { sendLibraryItem, sendManualReply, sendNextMessage } from "../actions";
+import type { NextMessage } from "@/lib/engine-continue";
 import { LibraryPicker } from "@/components/library-picker";
 import { attachmentType, hasButton, personal, type LibraryEntry } from "@/lib/library-items";
 import { SharedCard, type SharedProfile } from "@/components/shared-card";
@@ -24,7 +25,7 @@ const time = (iso: string) => new Date(iso).toLocaleString("en-GB", { timeZone: 
 
 type Profiles = Record<string, SharedProfile>;
 
-export function Chat({ contactId, messages, windowOpen, username, name, profiles }: { contactId: string; messages: ChatMessage[]; windowOpen: boolean; username: string | null; name: string | null; profiles: Profiles }) {
+export function Chat({ contactId, messages, windowOpen, upNext, username, name, profiles }: { contactId: string; messages: ChatMessage[]; windowOpen: boolean; upNext: NextMessage[]; username: string | null; name: string | null; profiles: Profiles }) {
   const [local, setLocal] = useState<Local[]>([]);
   const line = useRef<Promise<unknown>>(Promise.resolve()); // one after the other, so they arrive in the order typed
   const nextKey = useRef(1);
@@ -71,6 +72,7 @@ export function Chat({ contactId, messages, windowOpen, username, name, profiles
           {!messages.length && !mine.length && <p className="py-10 text-center text-muted">No messages yet. {windowOpen ? "Type the first one below." : "You can write once they have sent you a message."}</p>}
         </div>
       </div>
+      <UpNext contactId={contactId} list={upNext} />
       <form
         className="relative border-t border-line p-3"
         onSubmit={(e) => {
@@ -93,6 +95,34 @@ export function Chat({ contactId, messages, windowOpen, username, name, profiles
       </form>
       <LibraryPicker open={picking} onClose={() => setPicking(false)} compose={(i) => personal(i.text, { name, username })} onPick={sendItem} />
     </>
+  );
+}
+
+/** Their conversation stopped: the owner can send the next message of the automation. */
+function UpNext({ contactId, list }: { contactId: string; list: NextMessage[] }) {
+  const [sending, setSending] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  async function send(key: string) {
+    setSending(key);
+    setError("");
+    const r = await sendNextMessage(contactId, key).catch(() => ({ error: "No connection. Check your internet." }));
+    setError(r.error || "");
+    setSending(null);
+  }
+  if (!list.length && !error) return null;
+  return (
+    <div className="space-y-2 border-t border-line px-4 py-2.5">
+      {list.map((m) => (
+        <div key={m.key} className="flex items-center gap-3">
+          <p className="min-w-0 flex-1">
+            <span className="block truncate text-[12px] text-muted">{m.label ? `After “${m.label}”` : "Next message"}</span>
+            <span className="private block truncate text-[14px]">{m.text.replace(/\s+/g, " ")}</span>
+          </p>
+          <button type="button" className="btn btn-sm shrink-0" disabled={sending !== null} onClick={() => send(m.key)}>{sending === m.key ? "Sending…" : "Send next"}</button>
+        </div>
+      ))}
+      {error && <p role="alert" className="text-[13px] text-red">{error}</p>}
+    </div>
   );
 }
 
