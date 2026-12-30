@@ -148,8 +148,8 @@ Don't take screenshots while the secret is visible. The script checks the secret
 
 **If the login window gives an error**, use this route instead:
 
-1. Meta → **"API setup with Unified login"** → **"2. Generate access tokens"** → **"Add account"** → **"Continue"**. **USER:** log in to Instagram and click **"Allow"**.
-2. Account not in the table? It got an invitation. **USER:** on instagram.com: **More** → **Settings** → **"App website permissions"** → **"Apps and websites"** → **"Tester invites"** → **"Accept"**. Then reload the Meta page.
+1. Meta → **"API setup with Unified login"** → **"2. Generate access tokens"** → **"Add account"** → **"Continue"**. **USER:** log in to Instagram and click **"Allow"**. Does Meta show **"Add people to your app"** instead? Choose **"Instagram Tester"** (the last one), type the Instagram username, click it in the list, and click **"Add"**.
+2. Account not in the table? It got an invitation. **USER:** on instagram.com, in the browser on the laptop (the Instagram app on a phone doesn't show the invite): **More** → **Settings** → **"App website permissions"** → **"Apps and websites"** → **"Tester invites"** → **"Accept"**. Then reload the Meta page.
 3. **USER:** click **"Generate token"** in their row, go through the login, and copy the long code that starts with **EAA**. It's shown only once.
 4. **USER:** in the app: **Settings** → **Instagram** → under **"Access token"**: paste → **"Save token"** → then **"Subscribe account to webhooks"**.
 

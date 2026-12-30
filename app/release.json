@@ -1,6 +1,6 @@
 {
- "version": "2026.12.30-1818",
- "name": "1.6",
+ "version": "2026.12.30-2310",
+ "name": "1.61",
  "database": "0e311f24c6c88ce0",
  "files": {
   ".env.example": "af3f473ddba2cb027c6f7d2c7fc397580c36615af44523c7135f1841550f9763",
@@ -10,7 +10,7 @@
   "CLAUDE.md": "a2e1430be7ea32c90dc80748890ab52d75569e0a79e8aceff9efbd03f7064205",
   "LICENSE.md": "a5ece810e2c7d0d251ba77b07a862a3e7b57fc5c8a1be21e1eb161e33b951115",
   "README.md": "cd2c326e98134af2304a67bb37913aa0de0e188b49c8140d2508bb95c8649660",
-  "SETUP.md": "307f41a067efb5c9a211c675b5a84d1caae1742c9adc271782fd3bf6b31cd914",
+  "SETUP.md": "6a4a91a1a85845994388276f4a60d17129f99b56cac5bcf64e5aa8afd5db941c",
   "eslint.config.mjs": "850b09060b6ac2ac92dfa4d93c2eb54815aa8ea76342da671e12f13968104e64",
   "kit/install-node.sh": "c86bb55a89339bf3b00e3d266deeb2560a45ac70679a848fb9a9d984088fb0dc",
   "kit/mcp.json": "53b47b8752a31a98ab676fafc527a16f711f3bcec0a4e9b0986ecde8b62adf75",
@@ -99,7 +99,7 @@
   "src/app/r/[id]/route.ts": "0d4aaa8f44f7ad9f61806811c9e908926098d376dc80bed66ee97cec61ac86cc",
   "src/components/accounts.tsx": "56d0f1ffc2356419f1039b7ec4940bd4837ed7978db66f54c43afc5492a6776d",
   "src/components/activity.tsx": "c2d6cd664c183e9996f19c18756b1dc4a73c2cf17ca15d96f2ee7740b82f7c14",
-  "src/components/add-account.tsx": "2e6f026e7e2628cfa6c794f17cfd7729cf73bff858bc1c01708e1a85c3199ed0",
+  "src/components/add-account.tsx": "9cb0385156f8f81ca687ca9c6c1f1929a7fd30a49ff8fb6a0ba2abf195caff78",
   "src/components/ask-claude.tsx": "d6322e82c068559200c9abec9eb228c257ac4f96c4e12dea5e83500d881c5f10",
   "src/components/avatar.tsx": "e389fb81bcdea937ac3493e4e058dbb0354bf46e5e92af49ecfc5e9426cdff01",
   "src/components/button-text.tsx": "4f57c1a2bdb0074241d3418bb8666fb97c809bb131c1fe360835121120bb3879",

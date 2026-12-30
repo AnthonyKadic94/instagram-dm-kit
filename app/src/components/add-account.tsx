@@ -41,10 +41,23 @@ const META: Step[] = [
   {
     title: "Add the account there",
     todo: [
-      <>Under “2. Generate access tokens”, click <Tap>Add account</Tap> → <Tap>Continue</Tap></>,
-      <>Log in to Instagram with the new account, and click <Tap>Allow</Tap></>,
-      <>Is it not in the list? On instagram.com, as the new account: <Tap>More</Tap> → <Tap>Settings</Tap> → <Tap>App website permissions</Tap> → <Tap>Apps and websites</Tap> → <Tap>Tester invites</Tap> → <Tap>Accept</Tap>. Then reload Meta.</>,
+      <>Under “2. Generate access tokens”, click <Tap>Add account</Tap>. Do you see <Tap>Continue</Tap>? Click it.</>,
+      <>Meta shows “Add people to your app”. Choose the last one, <Tap>Instagram Tester</Tap></>,
+      <>Type the username of the new account, and click it in the list.</>,
+      <>Click <Tap>Add</Tap></>,
     ],
+    note: "Does Instagram ask you to log in instead? Log in with the new account, and click Allow. If the account is then in the list at Meta, skip the next step.",
+  },
+  {
+    title: "Accept the invite",
+    todo: [
+      <>Open Instagram with the button below, and log in with the new account.</>,
+      <>Click <Tap>More</Tap> → <Tap>Settings</Tap> → <Tap>App website permissions</Tap> → <Tap>Apps and websites</Tap></>,
+      <>Click <Tap>Tester invites</Tap>, and next to your app <Tap>Accept</Tap></>,
+      <>Go back to “API setup with Unified login” at Meta, and reload the page. The new account is now in the list.</>,
+    ],
+    note: "Do this in the browser on a laptop. The Instagram app on your phone doesn't show the invite.",
+    link: { text: "Open Instagram", href: "https://www.instagram.com/" },
   },
   {
     title: "Copy the code",
