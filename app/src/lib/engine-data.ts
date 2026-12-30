@@ -15,6 +15,15 @@ export async function track(type: string, o: { automation_id?: string | null; co
   await db().from("events").insert({ type, ...o, meta: o.meta || {} });
 }
 
+/** For the numbers: someone who gets a message for the second time already counted. */
+export async function trackOnce(run: Run, type: string, meta: Record<string, unknown> = {}, same: Record<string, unknown> = {}) {
+  if (run.data?.again) {
+    const { data } = await db().from("events").select("id").eq("run_id", run.id).eq("type", type).contains("meta", same).limit(1);
+    if (data?.length) return;
+  }
+  await track(type, { automation_id: run.automation_id, contact_id: run.contact_id, run_id: run.id, media_id: run.media_id, meta });
+}
+
 export async function upsertContact(igsid: string, patch: Record<string, unknown> = {}): Promise<Contact> {
   const now = new Date().toISOString();
   const { data: existing } = await db().from("contacts").update({ ...stripNulls(patch), last_interaction_at: now }).eq("igsid", igsid).select("*").maybeSingle();

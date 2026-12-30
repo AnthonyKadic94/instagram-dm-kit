@@ -371,7 +371,7 @@ assert.equal(flow([{ ...direct, button_action: "none", button_label: "", text: "
   const now = () => { const r = tables.runs.at(-1)!; return [r.status, r.waiting_for ?? null, r.step_index]; };
   const tap = async (action: string) => { from = sends().length; await processPayload(postbackFor(action)); return texts(from); };
   const is = (got: string[], want: RegExp[], what: string) => { assert.equal(got.length, want.length, `${what}: ${got.join(" / ")}`); want.forEach((w, i) => assert.match(got[i], w, what)); };
-  const end = defaultSteps().length;
+  const later = () => { tables.runs.at(-1)!.updated_at = new Date(Date.now() - 11_000).toISOString(); }; // more than a double tap
 
   // yes, then maybe later: what they came for, without the email. Exactly what happened on 30 December: yes, later, yes, yes, later.
   person({});
@@ -380,23 +380,26 @@ assert.equal(flow([{ ...direct, button_action: "none", button_label: "", text: "
   is(await tap("NL_NO"), [/No worries/, /Here you go/], "yes, then no");
   assert.deepEqual([who().newsletter_status, who().newsletter_consent_at, who().newsletter_consent_text], ["none", null, null], "their yes is taken back");
   assert.deepEqual(answers(), ["newsletter_declined"]); assert.equal(now()[0], "completed");
-  is(await tap("NL_YES"), [/best email/], "and yes again: only the email is still needed");
+  is(await tap("NL_YES"), [/best email/], "and yes again");
   assert.equal(who().newsletter_status, "subscribed"); assert.deepEqual(answers(), ["newsletter_optin"]);
-  is(await tap("NL_YES"), [], "the same button twice: one answer");
-  is(await tap("NL_NO"), [/No worries/], "no again: the link isn't sent twice");
-  assert.deepEqual(now(), ["completed", null, end]); assert.equal(who().newsletter_status, "none"); assert.deepEqual(answers(), ["newsletter_declined"]);
-  is(await tap("NL_NO"), [], "no twice");
+  is(await tap("NL_YES"), [], "a double tap is one tap");
+  is(await tap("NL_NO"), [/No worries/, /Here you go/], "no again: the link comes again too, it doesn't stop halfway");
+  assert.equal(now()[0], "completed"); assert.equal(who().newsletter_status, "none"); assert.deepEqual(answers(), ["newsletter_declined"]);
+  is(await tap("NL_NO"), [], "a double tap on no");
+  later(); is(await tap("NL_NO"), [/No worries/, /Here you go/], "the same button a while later: they want to see the link again");
+  later(); is(await tap("OPEN"), [/Want me to add you/], "the very first button: from there again"); assert.deepEqual(now(), ["waiting", "newsletter", 2]);
 
-  // no, then yes, and the email: thanks, and the link isn't sent twice
+  // yes in the end, with their email
   is(await tap("NL_YES"), [/best email/], "yes in the end");
+  later(); is(await tap("NL_YES"), [/best email/], "the question once more");
   from = sends().length;
   await processPayload(dm({ message: { mid: "p5m", text: "jamie@example.com" } }));
-  is(texts(from), [/Got it/], "email after the link");
-  assert.equal(who().email, "jamie@example.com"); assert.deepEqual(now(), ["completed", null, end]);
-  assert.equal(tables.events.filter((e) => e.run_id === tables.runs.at(-1)!.id && e.type === "run_completed").length, 1);
-  // everything is known by now: only the answer changes
-  is(await tap("NL_NO"), [/No worries/], "no afterwards"); assert.equal(who().newsletter_status, "none"); assert.equal(who().email, "jamie@example.com");
-  is(await tap("NL_YES"), [/You're in/], "yes afterwards"); assert.equal(who().newsletter_status, "subscribed"); assert.equal(now()[0], "completed");
+  is(texts(from), [/Got it/, /Here you go/], "their email, and the link");
+  assert.equal(who().email, "jamie@example.com"); assert.equal(now()[0], "completed");
+  is(await tap("NL_NO"), [/No worries/, /Here you go/], "no afterwards"); assert.equal(who().newsletter_status, "none"); assert.equal(who().email, "jamie@example.com");
+  is(await tap("NL_YES"), [/You're in/, /Here you go/], "yes afterwards"); assert.equal(who().newsletter_status, "subscribed");
+  const counted = tables.events.filter((e) => e.run_id === tables.runs.at(-1)!.id).map((e) => e.type);
+  for (const type of ["opened", "follow_confirmed", "email_collected", "newsletter_optin"]) assert.equal(counted.filter((t) => t === type).length, 1, `${type} counts once`);
 
   // days later the buttons still work, also when they never answered
   person({});
@@ -427,8 +430,8 @@ assert.equal(flow([{ ...direct, button_action: "none", button_label: "", text: "
   // yes right after no, while the link is still being sent: nothing gets mixed up
   person({});
   await begin("p8");
-  tables.runs.at(-1)!.status = "active"; tables.runs.at(-1)!.step_index = end - 1;
-  setTimeout(() => Object.assign(tables.runs.at(-1)!, { status: "completed", step_index: end }), 300);
+  tables.runs.at(-1)!.status = "active"; tables.runs.at(-1)!.step_index = 4;
+  setTimeout(() => Object.assign(tables.runs.at(-1)!, { status: "completed", step_index: 5 }), 300);
   is(await tap("NL_YES"), [/best email/], "waits until the link is sent");
 
   // a message with a button is waiting: yes asks for the email, and that button keeps working
@@ -436,18 +439,22 @@ assert.equal(flow([{ ...direct, button_action: "none", button_label: "", text: "
     const [opening, permission, ask, deliver] = (["opening_dm", "newsletter_optin", "ask_email", "deliver"] as const).map((t) => defaultSteps().find((s) => s.type === t)!);
     const more = { type: "message", text: "One more thing", button_action: "next", link_label: "Go on" } as Step;
     tables.automations[0].steps = [opening, permission, ask, more, deliver];
-    for (const how of ["email", "button"]) {
-      person({});
-      await begin(`p9${how}`);
-      is(await tap("NL_NO"), [/No worries/, /One more thing/], "no");
-      is(await tap("NL_YES"), [/best email/], "yes at a later message");
-      assert.deepEqual(now(), ["waiting", "email", 2]);
-      is(await tap("OPEN"), [], "a much older button changes nothing"); assert.deepEqual(now(), ["waiting", "email", 2]);
-      if (how === "email") { await processPayload(dm({ message: { mid: "p9m", text: "jamie@example.com" } })); assert.deepEqual(now(), ["waiting", "next", 3]); }
-      tables.runs.at(-1)!.status = how === "email" ? "expired" : "waiting"; // a tap after a few days goes on too
-      is(await tap("NEXT"), [/Here you go/], how); assert.equal(now()[0], "completed");
-      is(await tap("NEXT"), [], "and only once");
-    }
+    person({});
+    await begin("p9");
+    is(await tap("NL_NO"), [/No worries/, /One more thing/], "no");
+    is(await tap("NL_YES"), [/best email/], "yes at a later message");
+    is(await tap("NL_NO"), [/No worries/, /One more thing/], "and no");
+    tables.runs.at(-1)!.status = "expired"; // a tap after a few days goes on too
+    is(await tap("NEXT"), [/Here you go/], "the button of that message"); assert.equal(now()[0], "completed");
+    is(await tap("NEXT"), [], "a double tap");
+    later(); is(await tap("NEXT"), [/Here you go/], "the link once more");
+    // two messages with the same kind of button: the words tell which one it was
+    tables.automations[0].steps = [opening, { ...more, text: "First", link_label: "To two" } as Step, { ...more, text: "Second", link_label: "To the end" } as Step, deliver];
+    const titled = async (title: string) => { later(); from = sends().length; await processPayload(dm({ postback: { mid: `t${Math.random()}`, title, payload: `RUN:${tables.runs.at(-1)!.id}:NEXT` } })); return texts(from); };
+    person({});
+    await begin("p9b");
+    is(await titled("To two"), [/Second/], "first"); is(await titled("To two"), [/Second/], "first again, not the button of the second"); is(await titled("To the end"), [/Here you go/], "second");
+    is(await titled("To two"), [/Second/], "and back to the first");
     // the question splits: no after yes goes on with the messages of "no"
     const split = { ...permission, id: "s1", split: true } as Step;
     tables.automations[0].steps = [opening, split, { ...ask, in: "s1.yes" } as Step, { type: "message", text: "For subscribers", button_action: "none", in: "s1.yes" } as Step, { type: "message", text: "No problem at all", button_action: "none", in: "s1.no" } as Step, deliver];
@@ -456,6 +463,7 @@ assert.equal(flow([{ ...direct, button_action: "none", button_label: "", text: "
     await processPayload(postbackFor("NL_YES"));
     is(await tap("NL_NO"), [/No worries/, /No problem at all/, /Here you go/], "the path of no");
     is(await tap("NL_YES"), [/best email/], "yes after the path of no");
+    is(await tap("NL_NO"), [/No worries/, /No problem at all/, /Here you go/], "and the path of no again");
     tables.automations[0].steps = defaultSteps();
   }
 
@@ -519,7 +527,11 @@ assert.equal(flow([{ ...direct, button_action: "none", button_label: "", text: "
     is(await phone("Want me to add you?"), [], "what the app itself sends starts nothing");
     is(await tap("NL_YES"), [/best email/], "they answer");
     is(await phone("Send it over"), [/Here you go/], "stuck at the email question: an earlier button works too"); assert.equal(now()[0], "completed"); assert.equal(who().newsletter_status, "none");
-    is(await phone("Send it over"), [], "only once");
+    is(await phone("Send it over"), [], "a double tap");
+    // finished already: the owner can send it again
+    later(); is(await phone("Maybe later"), [/Here you go/], "finished: the link once more"); assert.equal(who().newsletter_status, "none");
+    later(); is(await phone("Send it over"), [/Want me to add you/], "finished: from an earlier button"); is(await push(), [/Here you go/], "and on");
+    later(); is(await phone("See you tomorrow"), [], "an ordinary message still starts nothing"); assert.equal(now()[0], "completed");
     // and if Instagram reports a tap by the owner, it does the same
     person({ last_inbound_at: null });
     await start("n6");
@@ -541,14 +553,14 @@ assert.equal(flow([{ ...direct, button_action: "none", button_label: "", text: "
     Object.assign(who(), { last_inbound_at: new Date().toISOString() });
     is(await push("b"), [/The guide/], "the chosen one");
 
-    // the conversation stopped, and they tap a button further up: the message they were at comes again
+    // the conversation stopped, and they tap a button further up: it goes on from there
     tables.automations[0].steps = [gate, more, permission, ask, deliver];
     person({});
     await start("n4");
     await processPayload(postbackFor("NEXT")); await processPayload(postbackFor("NL_YES"));
-    is(await tap("FOLLOWED"), [], "not while it still waits");
-    tables.runs.at(-1)!.status = "expired";
-    is(await tap("FOLLOWED"), [/best email/], "an older button after a few days"); assert.deepEqual(now(), ["waiting", "email", 3]);
+    is(await tap("FOLLOWED"), [], "a double tap");
+    tables.runs.at(-1)!.status = "expired"; later();
+    is(await tap("FOLLOWED"), [/One more thing/], "an older button after a few days: from there again"); assert.deepEqual(now(), ["waiting", "next", 1]);
     tables.automations[0].steps = defaultSteps();
   }
 
@@ -810,7 +822,7 @@ console.log(`✅ all flow assertions passed (${calls.length} Instagram API calls
     assert.ok(sends().at(-1)!.body.recipient.id, "after the answer, normal DMs");
     assert.equal(tables.events.filter((e) => e.run_id === tables.runs[0].id && e.type === "opened").length, 1);
   }
-  // an old button never chooses something in a later message
+  // a double tap on another choice does nothing; a while later it sends that one
   tables.automations = [{ ...base, id: "old", trigger_type: "comment", media_id: "MP", keywords: ["agent"], steps: split, resource_url: "https://x.y/z", cooldown_hours: 0 }]; tables.contacts = []; tables.runs = [];
   await processPayload(comment("old1", "agent", "USER1", "MP"));
   await processPayload(postbackFor("OPEN"));
@@ -819,6 +831,9 @@ console.log(`✅ all flow assertions passed (${calls.length} Instagram API calls
   await processPayload(postbackFor("PICK.s1.a"));
   assert.equal(sends().length, sent);
   assert.equal(tables.events.filter((e) => e.type === "next_tapped").at(-1)!.meta.pick, "s1.b");
+  tables.runs.at(-1)!.updated_at = new Date(Date.now() - 11_000).toISOString();
+  await processPayload(postbackFor("PICK.s1.a"));
+  assert.ok(sends().length > sent); assert.equal(tables.events.filter((e) => e.type === "next_tapped").at(-1)!.meta.pick, "s1.a");
 
   /* ---- a draft can always be saved, and says what is left before it can go live */
   const half = [{ ...newStep("message") }, { ...newStep("message"), text: "Hi", button_action: "link", link_label: "Open", link_url: "not a link" }, { type: "tag", tag: "" }, { ...menu, more_buttons: [{ key: "b", label: "x".repeat(30), action: "link", link_url: "a b" }] }, { type: "delay", seconds: 0 }] as Step[];

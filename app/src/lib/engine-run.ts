@@ -3,7 +3,7 @@ import { db } from "./supabase/admin";
 import * as ig from "./instagram";
 import { appUrl, sendResourceEmail } from "./email";
 import { fill, plainName } from "./variables";
-import { checkFollow, claimAdvance, loadRun, logMessage, pb, track, vars, wait, type Loaded } from "./engine-data";
+import { checkFollow, claimAdvance, loadRun, logMessage, pb, track, trackOnce, vars, wait, type Loaded } from "./engine-data";
 import { askInText, fitBytes, profileUrl, sendButtons, sendFollowGate, sendStep, sendText, stepButtons } from "./engine-send";
 import { afterChoice, buttonAction, choices, nextStep, PLAIN_TEXT_MAX, splits, stepsAfter, waitsForTap, type Contact, type Run, type Step } from "./types";
 
@@ -110,7 +110,7 @@ export async function executeRun(runId: string, known: Loaded | null = null): Pr
         case "follow_gate": {
           const follows = await checkFollow(contact);
           if (follows === true) {
-            await track("follow_confirmed", { ...meta, meta: { already: true } });
+            await trackOnce(run, "follow_confirmed", { already: true });
             await goTo(afterChoice(automation.steps, run.step_index, "old"));
             continue;
           }

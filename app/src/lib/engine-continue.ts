@@ -2,10 +2,10 @@ import "server-only";
 import { db } from "./supabase/admin";
 import { fill } from "./variables";
 import { claimAdvance, loadRun, track, vars, type Loaded } from "./engine-data";
-import { takeBackConsent, wasElsewhere } from "./engine-mind";
+import { justMoved, messageOf, rewind, says, takeBackConsent } from "./engine-mind";
 import { executeRun } from "./engine-run";
 import { sameWords } from "./replies";
-import { afterChoice, choices, insteadOfEmail, nextStep, pathChoices, pathOf, splits, type Contact, type Run, type Step } from "./types";
+import { afterChoice, insteadOfEmail, nextStep, pathChoices, pathOf, splits, type Contact, type Run, type Step } from "./types";
 
 /* The owner sends the next message, for someone whose conversation stopped: with "Send next" in the inbox, or from the chat in
    Instagram itself, by sending the words of a button there. */
@@ -18,11 +18,17 @@ const DAY = 24 * 3600_000;
 /** Instagram only lets us write within a day of their last message. */
 const mayWrite = (c: Contact) => !!c.last_inbound_at && Date.now() - Date.parse(c.last_inbound_at) < DAY;
 
-/** Their last conversation, when it waits for an answer from them. */
-async function stopped(contactId: string): Promise<Loaded | null> {
+/** Their last conversation, when Instagram lets us write. */
+async function last(contactId: string): Promise<Loaded | null> {
   const { data } = await db().from("runs").select("id").eq("contact_id", contactId).order("started_at", { ascending: false }).limit(1);
   const loaded = data?.[0] ? await loadRun(data[0].id) : null;
-  if (!loaded || !mayWrite(loaded.contact) || wasElsewhere(loaded.run)) return null;
+  return loaded && mayWrite(loaded.contact) ? loaded : null;
+}
+
+/** The same, when it waits for an answer from them. */
+async function stopped(contactId: string): Promise<Loaded | null> {
+  const loaded = await last(contactId);
+  if (!loaded) return null;
   const { status, waiting_for } = loaded.run;
   return ["waiting", "expired"].includes(status) && ["open", "next", "follow", "newsletter", "email"].includes(waiting_for ?? "") ? loaded : null;
 }
@@ -63,8 +69,13 @@ export async function sendNext(contactId: string, key: string): Promise<Run | nu
   return loaded && go(loaded, ways(loaded).find((w) => w.key === key));
 }
 
-/** The words on the buttons of a message that make the conversation go on. */
-const words = (s: Step) => (s.type === "follow_gate" ? [s.confirm_button_label] : s.type === "ask_email" ? [s.skip_label] : choices(s).filter((c) => c.action === "next").map((c) => c.label));
+/** Finished already, and the owner wants to send something again: back to the message with this button. */
+async function finished(contactId: string, find: (steps: Step[]) => number): Promise<Loaded | null> {
+  const loaded = await last(contactId);
+  if (!loaded || loaded.run.status !== "completed" || justMoved(loaded.run)) return null;
+  const at = find(loaded.automation.steps);
+  return at < 0 ? null : rewind(loaded, at);
+}
 
 /**
  * The owner wrote something in the chat in Instagram. Exactly the words of a button, of the message they are at or of an earlier
@@ -72,17 +83,19 @@ const words = (s: Step) => (s.type === "follow_gate" ? [s.confirm_button_label] 
  */
 export async function ownerWrote(igsid: string, text: string) {
   const { data: contact } = await db().from("contacts").select("id").eq("igsid", igsid).maybeSingle();
-  const loaded = contact && (await stopped(contact.id));
+  if (!contact) return;
+  const now = await stopped(contact.id);
+  const loaded = now ?? (await finished(contact.id, (steps) => steps.map((s) => says(s, text)).lastIndexOf(true)));
   if (!loaded) return;
   const list = ways(loaded);
   const { steps } = loaded.automation;
   if (list.length > 1) await go(loaded, list.find((w) => sameWords(w.label ?? "", text)));
-  else if (steps.slice(0, loaded.run.step_index + 1).flatMap(words).some((w) => sameWords(w, text))) await go(loaded, list[0]);
+  else if (steps.slice(0, loaded.run.step_index + 1).some((s) => says(s, text))) await go(loaded, list[0]);
 }
 
 /** The owner tapped a button in the chat themself, should Instagram report that. */
-export async function ownerTapped({ contact }: Loaded, action: string) {
-  const loaded = await stopped(contact.id);
+export async function ownerTapped({ contact }: Loaded, action: string, title: string | null) {
+  const loaded = (await stopped(contact.id)) ?? (await finished(contact.id, (steps) => messageOf(steps, -1, action, title)));
   if (!loaded) return;
   const list = ways(loaded);
   await go(loaded, list.length > 1 ? list.find((w) => action === `PICK.${pathOf(loaded.automation.steps[loaded.run.step_index], w.key)}`) : list[0]);

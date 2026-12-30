@@ -1,6 +1,6 @@
 import { extractEmail, matchChoice, MAX_TRIES, saysNo, saysSkip, saysYes } from "@/lib/replies";
 import { fill as fillIn, personVars } from "@/lib/variables";
-import { afterChoice, buttonLink, choices, insteadOfEmail, nextStep, parentOf, pathChoices, splits, stepsAfter, waitsForTap, type Automation, type Step } from "@/lib/types";
+import { afterChoice, buttonLink, choices, nextStep, parentOf, pathChoices, splits, stepsAfter, waitsForTap, type Automation, type Step } from "@/lib/types";
 
 /**
  * Plays an automation in the phone preview, with what the example person does. It has to do the same as the real engine
@@ -115,7 +115,7 @@ export function play(a: Automation, follower: boolean, answers: Answer[], where:
       if (!found && !(s.allow_skip && saysSkip(text)) && question?.type === "newsletter_optin" && saysNo(text)) { // they change their mind
         if (question.no_reply) say(question.no_reply);
         noEmail = true; waiting = null; tries = 0;
-        at = insteadOfEmail(a.steps, saidYes, at);
+        at = afterChoice(a.steps, saidYes, "no");
         return run();
       }
       if (found) {
